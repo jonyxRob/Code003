@@ -23,6 +23,7 @@ export type Options = {
 	getTown: () -> Instance?, -- このプレイヤーの街（リセットで入れ替わる）
 	getWelds: (part: BasePart) -> { WeldConstraint },
 	getBullets: () -> Instance?, -- このプレイヤーの弾の入れ物
+	onScoredDestruction: ((part: BasePart) -> ())?, -- Phase 9：加点の対象になる破壊が起きたとき（図鑑の登録用）
 }
 
 export type Manager = {
@@ -354,6 +355,11 @@ function DestructionManager.new(opts: Options): Manager
 		-- スコア：破壊スコア・連鎖ボーナス・ターゲットボーナス（物理ボーナスの追跡もここで始まる）
 		local tracker = scoreTracker
 		if tracker then
+			-- Phase 9：図鑑の登録（加点の対象になる破壊だけ。スコアには関与しない）
+			local onScored = opts.onScoredDestruction
+			if onScored then
+				onScored(part)
+			end
 			local building = part:GetAttribute("BuildingId")
 			local p = part.Position
 			local targetBefore = tracker.targetAwarded

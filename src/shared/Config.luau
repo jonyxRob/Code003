@@ -40,6 +40,135 @@ local Config = {
 	ArenaSpacingX = 4000,
 	MaxPlayersPerServer = 6, -- 空きスロットがないときは参加を断る（公開時はゲーム設定のサーバーの最大人数もこの値にそろえる）
 
+	-- Phase 9：ステージ（表示順）。Icon はステージ選択・図鑑の見出しに使う（言語非依存）。
+	-- UnlockCost：解放に必要なコイン（0 なら最初から解放。テストしやすいよう城も 0）。Launcher：発射台の見た目（性能はすべて同じ）
+	Stages = {
+		{ Id = "Stage1_Town", Icon = "🏢", UnlockCost = 0, Launcher = "Slingshot" },
+		{ Id = "Stage2_Castle", Icon = "🏯", UnlockCost = 0, Launcher = "Cannon" },
+	},
+	DefaultStage = "Stage1_Town",
+	StageSelectCooldown = 1.0, -- ステージ切り替え（アリーナの作り直し）を受け付ける最短間隔（秒）
+
+	-- Phase 9：プレイヤーデータ（DataStore）。自己ベストはステージ別。読み込みに失敗したセッションは保存しない（既存データを消さないため）
+	Data = {
+		StoreName = "DSA_PlayerData_v1",
+		KeyPrefix = "u_",
+		LoadRetries = 3,
+		SaveRetries = 3,
+		RetryWait = 1, -- 秒
+		AutoSaveInterval = 120, -- 秒（変更があったプロフィールだけ）
+		ScorePerCoin = 100, -- 1プレイのベストショット ÷ これ（切り捨て）をコインとして獲得する
+	},
+	-- Phase 9：ランキング（ステージ別）。上位 TopCount 人は順位、それ以外は「TOP ◯%」（スコア帯ごとの人数で近似）。
+	-- 参加者が SmallPopulation 人未満のうちは「順位／参加者数」
+	Ranking = {
+		OrderedStorePrefix = "DSA_Best_v1_", -- ＋ステージ ID（OrderedDataStore。キーは UserId）
+		HistogramStore = "DSA_RankHist_v1", -- キーはステージ ID（スコア帯ごとの人数）
+		TopCount = 100,
+		SmallPopulation = 100,
+		CacheTime = 60, -- 秒（順位表・ヒストグラムの読み直し間隔）
+		-- スコア帯の下限（昇順）。帯の中は直線で補間して割合を出す
+		BandEdges = {
+			0, 1000, 2500, 5000, 10000, 15000, 20000, 30000, 40000, 50000, 65000, 80000, 100000, 125000,
+			150000, 200000, 250000, 300000, 400000, 500000, 700000, 1000000, 1500000, 2000000,
+		},
+	},
+	-- Phase 9：視覚図鑑（破壊すると、シルエットからカラー表示に変わる）。Id は破壊対象パーツの属性 CatalogId。
+	-- 見た目は StageBuilder が雛形の街から作る（ReplicatedStorage.DSA_Catalog）
+	CatalogItems = {
+		{ Id = "PilotisTower", Stage = "Stage1_Town" },
+		{ Id = "OfficeTower", Stage = "Stage1_Town" },
+		{ Id = "NeonSign", Stage = "Stage1_Town" },
+		{ Id = "WaterTower", Stage = "Stage1_Town" },
+		{ Id = "ConvenienceStore", Stage = "Stage1_Town" },
+		{ Id = "Cafe", Stage = "Stage1_Town" },
+		{ Id = "Goods", Stage = "Stage1_Town" },
+		{ Id = "GasStation", Stage = "Stage1_Town" },
+		{ Id = "PriceSign", Stage = "Stage1_Town" },
+		{ Id = "Drum", Stage = "Stage1_Town" },
+		{ Id = "Car", Stage = "Stage1_Town" },
+		{ Id = "StreetLamp", Stage = "Stage1_Town" },
+		{ Id = "TrafficLight", Stage = "Stage1_Town" },
+		{ Id = "Hydrant", Stage = "Stage1_Town" },
+		{ Id = "VendingMachine", Stage = "Stage1_Town" },
+		{ Id = "Bench", Stage = "Stage1_Town" },
+		{ Id = "Tree", Stage = "Stage1_Town" },
+		{ Id = "GoldenTarget", Stage = "Stage1_Town" },
+		{ Id = "CastleStoneWall", Stage = "Stage2_Castle" },
+		{ Id = "CastleGate", Stage = "Stage2_Castle" },
+		{ Id = "CastleWall", Stage = "Stage2_Castle" },
+		{ Id = "ShojiWindow", Stage = "Stage2_Castle" },
+		{ Id = "CastleRoof", Stage = "Stage2_Castle" },
+		{ Id = "GunpowderKeg", Stage = "Stage2_Castle" },
+		{ Id = "PowderCart", Stage = "Stage2_Castle" },
+		{ Id = "Yagura", Stage = "Stage2_Castle" },
+		{ Id = "StoneLantern", Stage = "Stage2_Castle" },
+		{ Id = "SakuraTree", Stage = "Stage2_Castle" },
+		{ Id = "PineTree", Stage = "Stage2_Castle" },
+		{ Id = "GoldenShachihoko", Stage = "Stage2_Castle" },
+	},
+
+	-- Phase 9：ステージ2「日本の城」のアリーナの見た目（寸法・反射壁・発射ラインは町と同じ。見た目だけ和風にする）
+	CastleArena = {
+		FloorColor = Color3.fromRGB(150, 144, 132), -- 石畳の城内広場
+		FloorMaterial = Enum.Material.Cobblestone,
+		PathColor = Color3.fromRGB(190, 182, 166), -- 発射ラインから城門へ続く石の参道
+		PathMaterial = Enum.Material.Slate,
+		PathWidth = 34,
+		GravelColor = Color3.fromRGB(205, 198, 182), -- 参道の両脇の白砂利
+		GravelMaterial = Enum.Material.Pebble,
+		GravelWidth = 10,
+		-- 城壁（塀）：下は石垣、上は白壁、いちばん上に瓦屋根。反射の判定は従来の壁のパーツ（見えなくする）
+		StoneColor = Color3.fromRGB(128, 122, 110),
+		StoneMaterial = Enum.Material.Slate,
+		StoneHeight = 9,
+		PlasterColor = Color3.fromRGB(242, 238, 228),
+		PlasterHeight = 9, -- 石垣の上の白壁の高さ
+		BeamColor = Color3.fromRGB(70, 52, 40), -- 白壁の柱・横木（こげ茶の木）
+		BeamSpacing = 16,
+		TileColor = Color3.fromRGB(52, 58, 72), -- 濃い青黒の瓦
+		TileHeight = 3,
+		TileOverhang = 2.5, -- 瓦屋根が壁の厚みからはみ出す量（片側）
+		LaunchLineColor = Color3.fromRGB(255, 205, 90),
+		-- フィールド（発射ラインより手前の広場）
+		PlazaColor = Color3.fromRGB(196, 186, 164),
+		PlazaMaterial = Enum.Material.Pebble,
+		EdgeWallColor = Color3.fromRGB(128, 122, 110),
+		EdgeWallMaterial = Enum.Material.Slate,
+	},
+	-- Phase 9：ステージ2の遠景（水堀・桜と松・雪化粧の富士山風の山）。すべて見た目だけ
+	CastleScenery = {
+		GrassColor = Color3.fromRGB(110, 150, 80),
+		QuayColor = Color3.fromRGB(120, 115, 105), -- 堀に面した石垣
+		WaterColor = Color3.fromRGB(55, 105, 115), -- 水堀（少し緑がかった水面）
+		TreeCount = 30, -- 桜と松を交互に
+		SakuraColor = Color3.fromRGB(255, 185, 210),
+		SakuraColor2 = Color3.fromRGB(255, 215, 230),
+		PineColor = Color3.fromRGB(45, 95, 55),
+		TrunkColor = Color3.fromRGB(95, 70, 55),
+		-- 対岸の森（小さな緑の球を並べる）。中心と広さはアリーナの中心からの相対
+		Forests = {
+			{ center = Vector2.new(-480, -40), size = Vector2.new(220, 650), count = 60 },
+			{ center = Vector2.new(480, -40), size = Vector2.new(220, 650), count = 60 },
+			{ center = Vector2.new(0, -650), size = Vector2.new(900, 200), count = 80 },
+		},
+		ForestColor = Color3.fromRGB(60, 105, 70),
+		ForestFarColor = Color3.fromRGB(105, 125, 130),
+		ForestSize = NumberRange.new(25, 60),
+		-- 富士山風の山：円柱を段々に重ねた円すい。上の SnowLayers 段は雪
+		Fuji = { center = Vector2.new(150, -1650), baseDiameter = 1700, height = 820, layers = 18, snowLayers = 6 },
+		FujiColor = Color3.fromRGB(95, 110, 150),
+		SnowColor = Color3.fromRGB(245, 248, 255),
+		-- 両脇の低い山並み（半分沈めた球）
+		Hills = {
+			{ center = Vector2.new(-1100, -1200), size = 800 },
+			{ center = Vector2.new(-1500, -500), size = 700 },
+			{ center = Vector2.new(1200, -1150), size = 850 },
+			{ center = Vector2.new(1500, -450), size = 700 },
+		},
+		HillColor = Color3.fromRGB(85, 115, 110),
+	},
+
 	-- 照準
 	LaunchHalfWidth = 45 * WORLD_SCALE, -- 発射位置 X の範囲（±）。アリーナの横幅に合わせる
 	AimAngleMax = 60, -- 度
@@ -288,6 +417,23 @@ local Config = {
 		ArrowSize = UDim2.fromOffset(200, 80),
 		ArrowHeight = 26, -- 床からの高さ（巨大な玉より上）
 		ArrowBob = 1.2, -- 上下に揺れる幅
+		-- Phase 9：ステージ2（城）の発射台＝和風の大砲（重厚な木製の台車＋青銅色の砲身）。見た目だけで、
+		-- 玉（発射位置）・角度・弾の性能はスリングショットと同じ。玉は砲口から半分のぞかせる（後ろのカメラから見えるように）
+		Cannon = {
+			MouthAhead = -1, -- 玉の中心から砲口までの距離（発射方向が +。負なら玉の前半分が砲口から出る）
+			BarrelLength = 9,
+			BarrelDiameter = 17, -- 玉（直径 15）が収まる太さ
+			RingWidth = 1.2,
+			RingExtra = 1.6, -- 補強の輪の太さ（砲身の直径に足す）
+			KnobDiameter = 3, -- 砲尾の丸い突起
+			CheekSize = Vector3.new(1.8, 7, 11), -- 台車の側板（厚み・高さ・長さ）
+			WheelDiameter = 11,
+			WheelWidth = 1.6,
+			BronzeColor = Color3.fromRGB(150, 112, 62),
+			RingColor = Color3.fromRGB(110, 80, 45),
+			WoodColor = Color3.fromRGB(105, 70, 42),
+			IronColor = Color3.fromRGB(45, 45, 50),
+		},
 	},
 	-- ライティング（サーバー起動時に Lighting へ設定する。立体感とネオンの輝きを出す）
 	Lighting = {
@@ -679,7 +825,7 @@ local Config = {
 			WidthScale = 0.9,
 			MaxWidth = 340,
 			ShotHeight = 250, -- ショット結果の高さの上限（見出し＋4内訳＋合計＋差。実際の高さは中身に合わせる）
-			FinalHeight = 280, -- 最終結果の高さの上限（ベスト＋各ショット＋リトライ）
+			FinalHeight = 350, -- 最終結果の高さの上限（ベスト＋各ショット＋自己ベストと順位（Phase 9）＋リトライ）
 			Position = UDim2.new(0.5, 0, 0.45, 0),
 			RowHeight = 30,
 			ValueTextSize = 24, -- 数字の文字サイズ（全行で同じ。等幅フォント）
@@ -717,6 +863,38 @@ local Config = {
 			PortraitStackGap = 34, -- 縦向き：右下のボタンを縦に積む間隔（ボタンの下の説明の分）
 			ResultMaxHeightScale = 0.86, -- 結果パネルが画面の高さのこの割合に収まるよう縮める
 			CompactResultTop = 96, -- 低い画面（スマホ横）では結果パネルの上端をここに置く（上部のコメントとヒントの下）
+		},
+		-- Phase 9：ステージ選択と図鑑（左上のボタン → 画面中央のパネル）。アイコンと数字だけ（言語非依存）
+		StageSelect = {
+			ButtonSize = UDim2.fromOffset(56, 56),
+			StagePosition = UDim2.new(0, 12, 0, 8), -- 左上：現在のステージのアイコン（押すとステージ選択）
+			CatalogPosition = UDim2.new(0, 76, 0, 8), -- その右：図鑑
+			ButtonColor = Color3.fromRGB(40, 50, 70),
+			ButtonTransparency = 0.15,
+			CardSize = Vector2.new(150, 190),
+			CardGap = 14,
+			CardColor = Color3.fromRGB(35, 42, 60),
+			SelectedColor = Color3.fromRGB(255, 210, 60), -- 選択中のステージの縁取り
+			LockedTransparency = 0.5,
+			OverlayTransparency = 0.45, -- パネルの後ろの暗い幕
+			PanelTransparency = 0.03, -- ステージ選択・図鑑のパネル（後ろの結果パネルが透けないようにほぼ不透明）
+			CatalogIcon = "📖",
+			CoinIcon = "💰",
+			LockIcon = "🔒",
+			RankIcon = "📊",
+			NewBadgeColor = Color3.fromRGB(240, 60, 60), -- 図鑑に新しいものが増えたときの赤い点
+		},
+		Catalog = {
+			TileSize = 96,
+			TileGap = 8,
+			PanelWidth = 680,
+			PanelHeightScale = 0.8,
+			TileColor = Color3.fromRGB(55, 64, 86),
+			TileCollectedColor = Color3.fromRGB(85, 100, 130),
+			SilhouetteColor = Color3.fromRGB(0, 0, 0), -- まだ壊していないもの（ViewportFrame の色を黒にする）
+			SilhouetteTransparency = 0.25,
+			CameraFov = 40,
+			ViewDirection = Vector3.new(0.75, 0.55, 1), -- 斜め前（+Z が正面）から見る
 		},
 		AimPad = {
 			Position = UDim2.new(0, 20, 1, -20),
@@ -759,6 +937,8 @@ local Config = {
 		ShotResult = "ShotResult", -- サーバー→クライアント (Types.ShotResult)
 		PlayResult = "PlayResult", -- サーバー→クライアント (Types.PlayResult)
 		ScorePopup = "ScorePopup", -- サーバー→クライアント (kind: "Combo"|"Explosion"|"Total", position: Vector3, value: number)
+		SelectStage = "SelectStage", -- クライアント→サーバー (stageId: string)
+		Profile = "Profile", -- サーバー→クライアント (Types.PublicProfile)
 	},
 
 	-- 演出（クライアント）

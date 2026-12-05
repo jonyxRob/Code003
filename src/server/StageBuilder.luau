@@ -20,7 +20,7 @@ local Config = require(Shared:WaitForChild("Config"))
 type DestructibleKind = "Normal" | "Fragile" | "Explosive" | "HighValue"
 
 -- Cylinder は縦置き（軸 Y）、CylinderX / CylinderZ は横置き（軸 X / Z）。どれも size.X が軸方向の長さ、Y・Z が直径
-type ShapeName = "Block" | "Cylinder" | "CylinderX" | "CylinderZ" | "Ball"
+type ShapeName = "Block" | "Cylinder" | "CylinderX" | "CylinderZ" | "Ball" | "Wedge" -- Wedge：斜面は既定で −Z 側へ下がる（高い面が +Z）
 
 type PartSpec = {
 	name: string,
@@ -37,6 +37,7 @@ type PartSpec = {
 	catalogId: string?, -- 図鑑用の ID（属性 CatalogId）。省略時は建物の catalogId
 	baseValue: number?, -- 基本価値（属性 BaseValue）。省略時はタグの既定値
 	attributes: { [string]: any }?,
+	rotY: number?, -- Phase 9：Y 軸回りの回転（度。くさび形の屋根の向きなど）
 }
 
 -- 飾り：破壊対象ではない見た目だけのパーツ（当たり判定・クエリ・接触なし、Massless）
@@ -73,7 +74,7 @@ type BuildingSpec = {
 	decor: { DecorSpec },
 	ballast: { BallastSpec },
 	lights: { LightSpec },
-	aura: string?, -- このパーツに黄金のオーラ（Highlight）を付ける
+	aura: { string }?, -- これらのパーツに黄金のオーラ（Highlight）を付ける
 	-- 第3弾：建物の中の寸法（大きさ・位置・飾り・明かりの範囲）に掛ける倍率。nil なら Config.WorldScale。
 	-- 車・街灯・信号機などは、キャラクター（身長約5）と並べて実物大になるよう、建物ごとの倍率にする
 	scale: number?,
@@ -991,7 +992,7 @@ local function goldenSpec(id: string, origin: Vector2): BuildingSpec
 	-- 足元の光の輪（地面と平行）
 	addIcon(b, "Base", "GlowRing", { strokes = { { points = circlePoints(0, 0, 0.5, 16), closed = true, color = ICON_COLORS.Gold } }, blocks = {} }, CFrame.new(0, 0.06, 0) * CFrame.Angles(-math.pi / 2, 0, 0), Vector2.one * 7.5, 0.35, 0.1)
 	table.insert(b.lights, { attachTo = "Target", color = ICON_COLORS.Gold, range = 18, brightness = 4 })
-	b.aura = "Target"
+	b.aura = { "Target" }
 	return b
 end
 
@@ -1343,6 +1344,629 @@ local function buildLayout(): { BuildingSpec }
 end
 
 -- ============================================================
+-- Phase 9：ステージ2「日本の城」（天守閣と内部の火薬庫）
+-- 寸法はすべて最終的な stud（建物の倍率 scale = 1）。座標はアリーナのローカル座標
+-- 【攻略の設計】
+-- ・弾（中心の高さ 8.5・半径 7.5）は石垣の土台（高さ 17）の中までしか届かない。火薬庫は土台の上（天守の1層目）にある
+-- ・まっすぐ城門を撃ち抜くだけでは、土台の上の床（Deck）の支えが減りきらず、天守は崩れない
+-- ・城門から土台の中へ入ったところで衝撃波 → 火薬樽（衝撃波の半径 44）に引火して大爆発、天守が崩れ落ちる
+-- ・左右の火薬の荷車を反射で撃つ → 爆発が土台の上の床に届き、床が落ちて天守ごと崩落 → 火薬庫が誘爆
+-- ・最上部の金の鯱鉾（黄金ターゲット）は、天守の崩落・爆発で落とす
+-- ============================================================
+
+local CASTLE_PALETTE = {
+	StoneA = rgb(128, 122, 110),
+	StoneB = rgb(116, 110, 100),
+	StoneC = rgb(140, 134, 122),
+	Deck = rgb(150, 145, 135),
+	Plaster = rgb(244, 240, 230),
+	Wood = rgb(70, 50, 38), -- 柱・格子（こげ茶）
+	Gate = rgb(105, 72, 45),
+	Iron = rgb(40, 40, 44),
+	Shoji = rgb(245, 236, 212),
+	ShojiTransparency = 0.3,
+	Roof = rgb(52, 58, 72), -- 濃い青黒の瓦
+	RoofEdge = rgb(220, 222, 228), -- 瓦の縁の白い線（漆喰）
+	Keg = rgb(140, 45, 32),
+	KegBand = rgb(35, 30, 28),
+	PowderBox = rgb(175, 38, 30),
+	Glow = rgb(255, 70, 40),
+	Gold = rgb(255, 200, 50),
+	LanternStone = rgb(160, 156, 146),
+	LanternLight = rgb(255, 214, 140),
+	Trunk = rgb(95, 70, 55),
+	Sakura1 = rgb(255, 185, 210),
+	Sakura2 = rgb(255, 215, 230),
+	Pine = rgb(45, 95, 55),
+	CartWood = rgb(130, 92, 58),
+}
+
+local CASTLE = {
+	Z = -172, -- 城の中心（ローカル座標の Z。街の手前端 −70 と奥壁 −260 の間）
+	-- 石垣の土台（中は空洞。木の柱4本が上の床を支える）
+	BaseHalfX = 30,
+	BaseHalfZ = 23,
+	BaseHeight = 17, -- 弾の上端（16.0）より高くして、土台の上の床を弾が直接壊さないようにする
+	BaseRows = 2,
+	StoneThickness = 6,
+	FrontSegments = 2, -- 城門の左右それぞれの石の数（1段あたり）
+	BackSegments = 5,
+	SideSegments = 3,
+	RowInset = 0.8, -- 上の段を内側へずらす量（石垣の反り）
+	GateWidth = 14,
+	GateHeight = 14,
+	GateThickness = 1.6,
+	PillarSize = 2.6,
+	PillarOffset = Vector2.new(13, 9),
+	DeckThickness = 2,
+	DeckOverhang = 1,
+	DeckMinSupports = 12, -- 支え（上段の石・まぐさ石・柱の合計 20）がこれを下回ると床が落ちる
+	-- 天守（下から順に）。halfX・halfZ は壁の外面、bays は1面あたりの柱間の数（正面・側面）
+	Tiers = {
+		{ height = 13, halfX = 23, halfZ = 17, baysFront = 4, baysSide = 3 },
+		{ height = 11, halfX = 19, halfZ = 14, baysFront = 4, baysSide = 3 },
+		{ height = 10, halfX = 15, halfZ = 11, baysFront = 3, baysSide = 2 },
+		{ height = 9, halfX = 11, halfZ = 8, baysFront = 2, baysSide = 2 },
+	},
+	WallThickness = 1.4, -- 柱・壁の厚み
+	LowerPanelRatio = 0.36, -- 柱間の高さのうち、腰壁の割合
+	WindowRatio = 0.4, -- 格子窓の割合（残りは上の小壁）
+	EaveThickness = 1.2,
+	EaveOverhang = 4,
+	SkirtHeight = 3.5, -- 各層の屋根（軒先から上の層の壁までの斜面）の高さ
+	EaveMinSupportsRatio = 0.5, -- 各層の屋根の床が落ちる、残りの柱の割合
+	TopRoofHeight = 6.5,
+	RidgeHeight = 1.2,
+	-- 火薬庫（1層目の中央奥）：火薬樽を並べ、火薬箱を両脇に置く
+	Magazine = {
+		Center = Vector2.new(0, -8),
+		KegsX = 3,
+		KegsZ = 2,
+		KegSpacing = 3.8,
+		KegHeight = 3.2,
+		KegDiameter = 2.8,
+		BoxSize = Vector3.new(3, 2.4, 3),
+		BoxOffsetX = 8.5,
+	},
+	MagazineLight = { color = rgb(255, 70, 40), range = 30, brightness = 3 },
+	-- 金の鯱鉾（棟の両端に1体ずつ。どちらも黄金ターゲット）
+	ShachiSize = Vector3.new(2.6, 4.4, 3.4),
+	ShachiInset = 2,
+	ShachiValue = 6000,
+	-- 小物
+	Yagura = { positions = { Vector2.new(-80, -232), Vector2.new(80, -232) } },
+	Carts = { positions = { Vector2.new(-78, -165), Vector2.new(78, -165) } },
+	Lanterns = { positions = { Vector2.new(-34, -100), Vector2.new(34, -100), Vector2.new(-34, -128), Vector2.new(34, -128) } },
+	Sakura = { positions = { Vector2.new(-62, -96), Vector2.new(62, -96), Vector2.new(-56, -134), Vector2.new(56, -134) } },
+	Pines = { positions = { Vector2.new(-58, -206), Vector2.new(58, -206) } },
+	-- 基本価値（属性 BaseValue）
+	Value = {
+		Stone = 800,
+		Deck = 2000,
+		Gate = 1500,
+		Column = 400,
+		Panel = 400,
+		Window = 300,
+		Eave = 1200,
+		Skirt = 600,
+		TopRoof = 2500,
+		Ridge = 1500,
+	},
+}
+
+-- 城の建物（最終寸法・ローカル座標で指定する。buildBuilding の WORLD 倍を打ち消す）
+local function newCastleBuilding(id: string, catalogId: string, x: number, z: number, baseSize: Vector3, yaw: number?): BuildingSpec
+	local b = newBuilding(id, catalogId, Vector2.new(x / WORLD, z / WORLD), baseSize, yaw)
+	b.scale = 1
+	return b
+end
+
+-- 天守の1層：柱（外周）・柱間（腰壁・格子窓・小壁）・その層の屋根（床と斜面）。
+-- 戻り値：この層の屋根の床（上の層の柱の溶接先）の名前
+local function addCastleTier(b: BuildingSpec, index: number, y0: number, supports: { string }, nextHalf: Vector2?): string
+	local t = CASTLE.Tiers[index]
+	local hx, hz, h = t.halfX, t.halfZ, t.height
+	local c = CASTLE.WallThickness
+	local P = CASTLE_PALETTE
+	local V = CASTLE.Value
+	local prefix = `T{index}`
+
+	-- 外周の柱の位置（正面の左から時計回り：正面 → 右側面 → 背面 → 左側面）
+	local ring: { Vector2 } = {}
+	local fx = (2 * hx - c) / t.baysFront
+	local sz = (2 * hz - c) / t.baysSide
+	for i = 0, t.baysFront do
+		table.insert(ring, Vector2.new(-hx + c / 2 + i * fx, hz - c / 2))
+	end
+	for j = t.baysSide - 1, 1, -1 do
+		table.insert(ring, Vector2.new(hx - c / 2, -hz + c / 2 + j * sz))
+	end
+	for i = t.baysFront, 0, -1 do
+		table.insert(ring, Vector2.new(-hx + c / 2 + i * fx, -hz + c / 2))
+	end
+	for j = 1, t.baysSide - 1 do
+		table.insert(ring, Vector2.new(-hx + c / 2, -hz + c / 2 + j * sz))
+	end
+
+	local columnNames: { string } = {}
+	for k, p in ring do
+		local name = `{prefix}Col{k}`
+		table.insert(columnNames, name)
+		addPart(b, {
+			name = name,
+			kind = "Normal",
+			shape = "Block",
+			size = Vector3.new(c, h, c),
+			offset = Vector3.new(p.X, y0 + h / 2, p.Y),
+			weldTo = supports,
+			minSupports = 1,
+			color = P.Wood,
+			material = Enum.Material.Wood,
+			catalogId = "CastleWall",
+			baseValue = V.Column,
+		})
+	end
+
+	-- 柱間：腰壁（白壁）・格子窓（障子）・小壁（白壁）。両隣の柱に溶接し、片方が残っていれば落ちない
+	local lowerH = h * CASTLE.LowerPanelRatio
+	local windowH = h * CASTLE.WindowRatio
+	local upperH = h - lowerH - windowH
+	for k = 1, #ring do
+		local a = ring[k]
+		local bPos = ring[k % #ring + 1]
+		local mid = (a + bPos) / 2
+		local d = bPos - a
+		local alongX = math.abs(d.X) > math.abs(d.Y)
+		local length = d.Magnitude - c
+		local rotY = if alongX then 0 else 90
+		-- 外向き：ローカル +Z（rotY 回転後）が外を向くなら +1
+		local out = if alongX then (if mid.Y > 0 then 1 else -1) else (if mid.X > 0 then 1 else -1)
+		local cols = { columnNames[k], columnNames[k % #ring + 1] }
+		local bay = `{prefix}Bay{k}`
+		for _, piece in {
+			{ suffix = "Lower", y = y0 + lowerH / 2, height = lowerH, window = false },
+			{ suffix = "Window", y = y0 + lowerH + windowH / 2, height = windowH, window = true },
+			{ suffix = "Upper", y = y0 + lowerH + windowH + upperH / 2, height = upperH, window = false },
+		} do
+			addPart(b, {
+				name = `{bay}{piece.suffix}`,
+				kind = if piece.window then "Fragile" else "Normal",
+				shape = "Block",
+				size = Vector3.new(length, piece.height, if piece.window then c * 0.5 else c),
+				offset = Vector3.new(mid.X, piece.y, mid.Y),
+				rotY = rotY,
+				weldTo = cols,
+				minSupports = 1,
+				color = if piece.window then P.Shoji else P.Plaster,
+				material = if piece.window then Enum.Material.SmoothPlastic else Enum.Material.Plaster,
+				transparency = if piece.window then P.ShojiTransparency else 0,
+				catalogId = if piece.window then "ShojiWindow" else "CastleWall",
+				baseValue = if piece.window then V.Window else V.Panel,
+			})
+			if piece.window then
+				-- 格子（飾り）：縦の桟3本と横の桟1本を窓の外面に
+				local frame = CFrame.new(mid.X, piece.y, mid.Y) * CFrame.Angles(0, math.rad(rotY), 0) * CFrame.new(0, 0, out * (c * 0.25 + 0.08))
+				for s = 1, 3 do
+					local x = -length / 2 + length * s / 4
+					addDecor(b, `{bay}{piece.suffix}`, `Bar{s}`, "Block", Vector3.new(0.3, piece.height, 0.16), frame * CFrame.new(x, 0, 0), P.Wood, Enum.Material.Wood)
+				end
+				addDecor(b, `{bay}{piece.suffix}`, "BarH", "Block", Vector3.new(length, 0.3, 0.16), frame, P.Wood, Enum.Material.Wood)
+			end
+		end
+	end
+
+	-- この層の屋根：床（軒）と、軒先から上の層の壁（最上層は棟）まで上がる斜面
+	local top = y0 + h
+	local ov = CASTLE.EaveOverhang
+	local eaveName = `{prefix}Eave`
+	addPart(b, {
+		name = eaveName,
+		kind = "Normal",
+		shape = "Block",
+		size = Vector3.new(2 * (hx + ov), CASTLE.EaveThickness, 2 * (hz + ov)),
+		offset = Vector3.new(0, top + CASTLE.EaveThickness / 2, 0),
+		weldTo = columnNames,
+		minSupports = math.max(1, math.ceil(#columnNames * CASTLE.EaveMinSupportsRatio)),
+		color = P.Roof,
+		material = Enum.Material.Slate,
+		catalogId = "CastleRoof",
+		baseValue = V.Eave,
+	})
+	addDecor(b, eaveName, "EdgeLine", "Block", Vector3.new(2 * (hx + ov) + 0.2, 0.35, 2 * (hz + ov) + 0.2), CFrame.new(0, top + 0.18, 0), P.RoofEdge, Enum.Material.Plaster)
+	local slopeY = top + CASTLE.EaveThickness
+	if nextHalf then
+		-- 斜面（4面）：軒先（低い）から上の層の壁（高い）へ
+		local sh = CASTLE.SkirtHeight
+		local depthZ = hz + ov - nextHalf.Y
+		local depthX = hx + ov - nextHalf.X
+		for _, s in {
+			{ name = "SkirtFront", size = Vector3.new(2 * (hx + ov), sh, depthZ), pos = Vector3.new(0, slopeY + sh / 2, hz + ov - depthZ / 2), rotY = 180 },
+			{ name = "SkirtBack", size = Vector3.new(2 * (hx + ov), sh, depthZ), pos = Vector3.new(0, slopeY + sh / 2, -(hz + ov - depthZ / 2)), rotY = 0 },
+			{ name = "SkirtRight", size = Vector3.new(2 * (hz + ov), sh, depthX), pos = Vector3.new(hx + ov - depthX / 2, slopeY + sh / 2, 0), rotY = -90 },
+			{ name = "SkirtLeft", size = Vector3.new(2 * (hz + ov), sh, depthX), pos = Vector3.new(-(hx + ov - depthX / 2), slopeY + sh / 2, 0), rotY = 90 },
+		} do
+			addPart(b, {
+				name = `{prefix}{s.name}`,
+				kind = "Normal",
+				shape = "Wedge",
+				size = s.size,
+				offset = s.pos,
+				rotY = s.rotY,
+				weldTo = { eaveName },
+				minSupports = 1,
+				color = P.Roof,
+				material = Enum.Material.Slate,
+				catalogId = "CastleRoof",
+				baseValue = V.Skirt,
+			})
+		end
+	else
+		-- 最上層：切妻の大屋根（前後の斜面が中央の棟で合わさる）＋棟＋金の鯱鉾
+		local rh = CASTLE.TopRoofHeight
+		local depth = hz + ov
+		for _, s in { { name = "TopRoofFront", z = depth / 2, rotY = 180 }, { name = "TopRoofBack", z = -depth / 2, rotY = 0 } } do
+			addPart(b, {
+				name = s.name,
+				kind = "Normal",
+				shape = "Wedge",
+				size = Vector3.new(2 * (hx + ov), rh, depth),
+				offset = Vector3.new(0, slopeY + rh / 2, s.z),
+				rotY = s.rotY,
+				weldTo = { eaveName },
+				minSupports = 1,
+				color = P.Roof,
+				material = Enum.Material.Slate,
+				catalogId = "CastleRoof",
+				baseValue = V.TopRoof,
+			})
+		end
+		local ridgeLength = 2 * (hx + ov) - 2
+		local ridgeY = slopeY + rh + CASTLE.RidgeHeight / 2
+		addPart(b, {
+			name = "Ridge",
+			kind = "Normal",
+			shape = "Block",
+			size = Vector3.new(ridgeLength, CASTLE.RidgeHeight, 1.8),
+			offset = Vector3.new(0, ridgeY - 0.3, 0),
+			weldTo = { "TopRoofFront", "TopRoofBack" },
+			minSupports = 1,
+			color = P.Roof,
+			material = Enum.Material.Slate,
+			catalogId = "CastleRoof",
+			baseValue = V.Ridge,
+		})
+		-- 金の鯱鉾：頭を下に、尾を高く反らせた魚（本体＝破壊対象 HighValue、黄金ターゲット）
+		local ss = CASTLE.ShachiSize
+		local shachiY = ridgeY + CASTLE.RidgeHeight / 2 + ss.Y / 2 - 0.3
+		local auras: { string } = {}
+		for _, side in { -1, 1 } do
+			local name = if side < 0 then "ShachiL" else "ShachiR"
+			table.insert(auras, name)
+			local x = side * (ridgeLength / 2 - CASTLE.ShachiInset)
+			addPart(b, {
+				name = name,
+				kind = "HighValue",
+				shape = "Block",
+				size = ss,
+				offset = Vector3.new(x, shachiY, 0),
+				weldTo = { "Ridge" },
+				minSupports = 1,
+				color = P.Gold,
+				catalogId = "GoldenShachihoko",
+				baseValue = CASTLE.ShachiValue,
+				attributes = { GoldenTarget = true },
+			})
+			-- 頭（下）・尾（上に反る2枚）・胸びれ（飾り）。尾は城の内側（棟の中央）を向く
+			local base = CFrame.new(x, shachiY, 0)
+			addDecor(b, name, "Head", "Ball", Vector3.one * (ss.Z * 0.95), base * CFrame.new(0, -ss.Y * 0.35, 0), P.Gold, Enum.Material.Neon)
+			for k, tilt in { -25, 25 } do
+				addDecor(
+					b,
+					name,
+					`Tail{k}`,
+					"Wedge",
+					Vector3.new(0.5, ss.Y * 0.6, ss.Z * 0.9),
+					base * CFrame.new(-side * 0.6, ss.Y * 0.55, 0) * CFrame.Angles(0, math.rad(90), math.rad(-side * 20)) * CFrame.Angles(math.rad(tilt), 0, 0),
+					P.Gold,
+					Enum.Material.Neon
+				)
+			end
+			for _, fz in { -1, 1 } do
+				addDecor(b, name, `Fin{fz}`, "Block", Vector3.new(0.4, 1.4, 1.6), base * CFrame.new(0, -0.2, fz * (ss.Z / 2 + 0.3)) * CFrame.Angles(math.rad(fz * 30), 0, 0), P.Gold, Enum.Material.Neon)
+			end
+		end
+		b.aura = auras
+		table.insert(b.lights, { attachTo = "Ridge", color = ICON_COLORS.Gold, range = 24, brightness = 2 })
+	end
+	return eaveName
+end
+
+-- 天守閣：石垣の土台（中は空洞）＋城門＋土台の上の床＋4層の天守＋内部の火薬庫
+local function castleSpec(): BuildingSpec
+	local hx, hz = CASTLE.BaseHalfX, CASTLE.BaseHalfZ
+	local b = newCastleBuilding("Castle", "CastleStoneWall", 0, CASTLE.Z, Vector3.new(2 * hx + 2, 1, 2 * hz + 2))
+	local P = CASTLE_PALETTE
+	local V = CASTLE.Value
+	local t = CASTLE.StoneThickness
+	local rowH = CASTLE.BaseHeight / CASTLE.BaseRows
+	local stoneColors = { P.StoneA, P.StoneB, P.StoneC }
+	local stoneCount = 0
+	local topRow: { string } = {} -- 上の段の石（床の溶接先）
+
+	-- 1面の石を、指定した範囲で segments 個に分けて並べる
+	local function stoneRun(face: string, from: number, to: number, fixed: number, alongX: boolean, segments: number, rowNames: { { string } })
+		for row = 0, CASTLE.BaseRows - 1 do
+			local inset = row * CASTLE.RowInset
+			local names: { string } = {}
+			local len = (to - from) / segments
+			for i = 0, segments - 1 do
+				local center = from + len * (i + 0.5)
+				local fixedIn = fixed - math.sign(fixed) * inset
+				local name = `Stone{face}{row + 1}_{i + 1}`
+				stoneCount += 1
+				local below = rowNames[row] and rowNames[row][i + 1]
+				addPart(b, {
+					name = name,
+					kind = "Normal",
+					shape = "Block",
+					size = if alongX then Vector3.new(len - 0.15, rowH - 0.1, t) else Vector3.new(t, rowH - 0.1, len - 0.15),
+					offset = if alongX then Vector3.new(center, rowH * (row + 0.5), fixedIn) else Vector3.new(fixedIn, rowH * (row + 0.5), center),
+					weldTo = if below then { below } else { "Base" },
+					minSupports = if below then 1 else nil,
+					color = stoneColors[stoneCount % #stoneColors + 1],
+					material = Enum.Material.Slate,
+					catalogId = "CastleStoneWall",
+					baseValue = V.Stone,
+				})
+				table.insert(names, name)
+				if row == CASTLE.BaseRows - 1 then
+					table.insert(topRow, name)
+				end
+			end
+			rowNames[row + 1] = names
+		end
+	end
+
+	-- 正面（城門の左右）・背面・左右の側面
+	local gw = CASTLE.GateWidth
+	local frontLeft: { { string } } = {}
+	local frontRight: { { string } } = {}
+	stoneRun("FrontL", -hx, -gw / 2, hz - t / 2, true, CASTLE.FrontSegments, frontLeft)
+	stoneRun("FrontR", gw / 2, hx, hz - t / 2, true, CASTLE.FrontSegments, frontRight)
+	stoneRun("Back", -hx, hx, -(hz - t / 2), true, CASTLE.BackSegments, {})
+	stoneRun("Left", -(hz - t), hz - t, -(hx - t / 2), false, CASTLE.SideSegments, {})
+	stoneRun("Right", -(hz - t), hz - t, hx - t / 2, false, CASTLE.SideSegments, {})
+
+	-- 城門（木の大扉）と、その上のまぐさ石
+	addPart(b, {
+		name = "Gate",
+		kind = "Fragile",
+		shape = "Block",
+		size = Vector3.new(gw, CASTLE.GateHeight, CASTLE.GateThickness),
+		offset = Vector3.new(0, CASTLE.GateHeight / 2, hz - CASTLE.GateThickness / 2),
+		weldTo = { "Base" },
+		color = P.Gate,
+		material = Enum.Material.Wood,
+		catalogId = "CastleGate",
+		baseValue = V.Gate,
+	})
+	local gateFace = CFrame.new(0, CASTLE.GateHeight / 2, hz + 0.1)
+	addDecor(b, "Gate", "Seam", "Block", Vector3.new(0.4, CASTLE.GateHeight, 0.3), gateFace, P.Iron, Enum.Material.Metal)
+	for k, y in { -4.5, 0, 4.5 } do
+		addDecor(b, "Gate", `Band{k}`, "Block", Vector3.new(gw, 0.6, 0.3), gateFace * CFrame.new(0, y, 0), P.Iron, Enum.Material.Metal)
+		for s = -2, 2 do
+			if s ~= 0 then
+				addDecor(b, "Gate", `Stud{k}_{s}`, "Ball", Vector3.one * 0.7, gateFace * CFrame.new(s * gw / 5.5, y, 0.25), P.Gold, Enum.Material.Metal)
+			end
+		end
+	end
+	local lintelH = CASTLE.BaseHeight - CASTLE.GateHeight
+	addPart(b, {
+		name = "Lintel",
+		kind = "Normal",
+		shape = "Block",
+		size = Vector3.new(gw + 0.4, lintelH, t),
+		offset = Vector3.new(0, CASTLE.GateHeight + lintelH / 2, hz - t / 2 - CASTLE.RowInset),
+		weldTo = { frontLeft[CASTLE.BaseRows][CASTLE.FrontSegments], frontRight[CASTLE.BaseRows][1] },
+		minSupports = 1,
+		color = P.StoneC,
+		material = Enum.Material.Slate,
+		catalogId = "CastleStoneWall",
+		baseValue = V.Stone,
+	})
+	table.insert(topRow, "Lintel")
+
+	-- 土台の中の木の柱（4本）
+	local pillars: { string } = {}
+	for _, p in { { -1, 1 }, { 1, 1 }, { -1, -1 }, { 1, -1 } } do
+		local name = `Pillar{#pillars + 1}`
+		table.insert(pillars, name)
+		addPart(b, {
+			name = name,
+			kind = "Fragile",
+			shape = "Block",
+			size = Vector3.new(CASTLE.PillarSize, CASTLE.BaseHeight, CASTLE.PillarSize),
+			offset = Vector3.new(p[1] * CASTLE.PillarOffset.X, CASTLE.BaseHeight / 2, p[2] * CASTLE.PillarOffset.Y),
+			weldTo = { "Base" },
+			color = P.Wood,
+			material = Enum.Material.Wood,
+			catalogId = "CastleWall",
+			baseValue = V.Column,
+		})
+	end
+
+	-- 土台の上の床（天守の土台）。上段の石・まぐさ石・柱で支え、DeckMinSupports を下回ると落ちる
+	local deckSupports = table.clone(topRow)
+	for _, name in pillars do
+		table.insert(deckSupports, name)
+	end
+	local deckTop = CASTLE.BaseHeight + CASTLE.DeckThickness
+	addPart(b, {
+		name = "Deck",
+		kind = "Normal",
+		shape = "Block",
+		size = Vector3.new(2 * (hx + CASTLE.DeckOverhang), CASTLE.DeckThickness, 2 * (hz + CASTLE.DeckOverhang)),
+		offset = Vector3.new(0, CASTLE.BaseHeight + CASTLE.DeckThickness / 2, 0),
+		weldTo = deckSupports,
+		minSupports = CASTLE.DeckMinSupports,
+		color = P.Deck,
+		material = Enum.Material.Slate,
+		catalogId = "CastleStoneWall",
+		baseValue = V.Deck,
+	})
+
+	-- 火薬庫（1層目の中央奥）：火薬樽と火薬箱（Explosive、CatalogId = GunpowderKeg）。赤い光が格子窓から漏れる
+	local M = CASTLE.Magazine
+	local kegNames: { string } = {}
+	for ix = 0, M.KegsX - 1 do
+		for iz = 0, M.KegsZ - 1 do
+			local name = `Keg{ix + 1}_{iz + 1}`
+			table.insert(kegNames, name)
+			local x = M.Center.X + (ix - (M.KegsX - 1) / 2) * M.KegSpacing
+			local z = M.Center.Y + (iz - (M.KegsZ - 1) / 2) * M.KegSpacing
+			addPart(b, {
+				name = name,
+				kind = "Explosive",
+				shape = "Cylinder",
+				size = Vector3.new(M.KegHeight, M.KegDiameter, M.KegDiameter),
+				offset = Vector3.new(x, deckTop + M.KegHeight / 2, z),
+				weldTo = { "Deck" },
+				minSupports = 1,
+				color = P.Keg,
+				material = Enum.Material.Wood,
+				catalogId = "GunpowderKeg",
+			})
+			for k, dy in { -0.9, 0.9 } do
+				addDecor(b, name, `Band{k}`, "Cylinder", Vector3.new(0.25, M.KegDiameter + 0.12, M.KegDiameter + 0.12), CFrame.new(x, deckTop + M.KegHeight / 2 + dy, z), P.KegBand, Enum.Material.Metal)
+			end
+		end
+	end
+	for _, side in { -1, 1 } do
+		local name = if side < 0 then "PowderBoxL" else "PowderBoxR"
+		local pos = Vector3.new(M.Center.X + side * M.BoxOffsetX, deckTop + M.BoxSize.Y / 2, M.Center.Y)
+		addPart(b, {
+			name = name,
+			kind = "Explosive",
+			shape = "Block",
+			size = M.BoxSize,
+			offset = pos,
+			weldTo = { "Deck" },
+			minSupports = 1,
+			color = P.PowderBox,
+			material = Enum.Material.Wood,
+			catalogId = "GunpowderKeg",
+		})
+		addDecor(b, name, "Lid", "Block", Vector3.new(M.BoxSize.X + 0.2, 0.3, M.BoxSize.Z + 0.2), CFrame.new(pos + Vector3.new(0, M.BoxSize.Y / 2, 0)), P.KegBand, Enum.Material.Wood)
+	end
+	-- 赤く光る火薬の山（飾り）と赤い光
+	addDecor(b, kegNames[1], "Glow", "Block", Vector3.new(M.KegSpacing * M.KegsX, 1.2, M.KegSpacing * M.KegsZ), CFrame.new(M.Center.X, deckTop + 0.6, M.Center.Y), P.Glow, Enum.Material.Neon, 0.35)
+	table.insert(b.lights, { attachTo = kegNames[1], color = CASTLE.MagazineLight.color, range = CASTLE.MagazineLight.range, brightness = CASTLE.MagazineLight.brightness })
+
+	-- 天守（4層）
+	local supports = { "Deck" }
+	local y0 = deckTop
+	for i, tier in CASTLE.Tiers do
+		local nextTier = CASTLE.Tiers[i + 1]
+		local nextHalf = if nextTier then Vector2.new(nextTier.halfX, nextTier.halfZ) else nil
+		local eave = addCastleTier(b, i, y0, supports, nextHalf)
+		supports = { eave }
+		y0 += tier.height + CASTLE.EaveThickness
+	end
+	return b
+end
+
+-- 櫓（やぐら）：石垣＋白壁の小屋＋切妻屋根（CatalogId = Yagura）
+local function yaguraSpec(id: string, x: number, z: number): BuildingSpec
+	local b = newCastleBuilding(id, "Yagura", x, z, Vector3.new(16, 1, 12))
+	local P = CASTLE_PALETTE
+	addPart(b, { name = "StoneBase", kind = "Normal", shape = "Block", size = Vector3.new(14, 8, 10), offset = Vector3.new(0, 4, 0), weldTo = { "Base" }, color = P.StoneA, material = Enum.Material.Slate })
+	addPart(b, { name = "Body", kind = "Normal", shape = "Block", size = Vector3.new(12, 9, 8), offset = Vector3.new(0, 12.5, 0), weldTo = { "StoneBase" }, minSupports = 1, color = P.Plaster, material = Enum.Material.Plaster })
+	addPart(b, { name = "Window", kind = "Fragile", shape = "Block", size = Vector3.new(6, 3, 0.6), offset = Vector3.new(0, 13, 4.2), weldTo = { "Body" }, minSupports = 1, color = P.Shoji, transparency = P.ShojiTransparency, catalogId = "ShojiWindow" })
+	for k = 1, 3 do
+		addDecor(b, "Window", `Bar{k}`, "Block", Vector3.new(0.3, 3, 0.2), CFrame.new(-3 + k * 1.5, 13, 4.55), P.Wood, Enum.Material.Wood)
+	end
+	for _, s in { { name = "RoofFront", z = 3, rotY = 180 }, { name = "RoofBack", z = -3, rotY = 0 } } do
+		addPart(b, { name = s.name, kind = "Normal", shape = "Wedge", size = Vector3.new(15, 4, 6), offset = Vector3.new(0, 19, s.z), rotY = s.rotY, weldTo = { "Body" }, minSupports = 1, color = P.Roof, material = Enum.Material.Slate })
+	end
+	addDecor(b, "Body", "Beam", "Block", Vector3.new(12.2, 0.5, 8.2), CFrame.new(0, 9.5, 0), P.Wood, Enum.Material.Wood)
+	return b
+end
+
+-- 火薬の荷車（荷台＝Normal、CatalogId = PowderCart。火薬樽2つ＝Explosive、CatalogId = GunpowderKeg）
+local function powderCartSpec(id: string, x: number, z: number): BuildingSpec
+	local b = newCastleBuilding(id, "PowderCart", x, z, Vector3.new(8, 1, 6))
+	local P = CASTLE_PALETTE
+	addPart(b, { name = "Cart", kind = "Normal", shape = "Block", size = Vector3.new(7, 1, 4.5), offset = Vector3.new(0, 2.2, 0), weldTo = { "Base" }, color = P.CartWood, material = Enum.Material.WoodPlanks })
+	for _, w in { -1, 1 } do
+		addDecor(b, "Cart", `Wheel{w}`, "CylinderZ", Vector3.new(0.5, 3.6, 3.6), CFrame.new(w * 1.8, 1.8, 2.5), P.Wood, Enum.Material.Wood)
+		addDecor(b, "Cart", `WheelB{w}`, "CylinderZ", Vector3.new(0.5, 3.6, 3.6), CFrame.new(w * 1.8, 1.8, -2.5), P.Wood, Enum.Material.Wood)
+	end
+	addDecor(b, "Cart", "Shaft", "Block", Vector3.new(0.4, 0.4, 6), CFrame.new(-4.2, 2.2, 0) * CFrame.Angles(0, math.rad(90), 0), P.Wood, Enum.Material.Wood)
+	for k, kx in { -1.7, 1.7 } do
+		local name = `Keg{k}`
+		addPart(b, { name = name, kind = "Explosive", shape = "Cylinder", size = Vector3.new(3, 2.6, 2.6), offset = Vector3.new(kx, 4.2, 0), weldTo = { "Cart" }, minSupports = 1, color = P.Keg, material = Enum.Material.Wood, catalogId = "GunpowderKeg" })
+		addDecor(b, name, "Band", "Cylinder", Vector3.new(0.25, 2.72, 2.72), CFrame.new(kx, 4.2, 0), P.KegBand, Enum.Material.Metal)
+	end
+	return b
+end
+
+-- 石灯籠（台＝Normal、火袋＝Fragile。CatalogId = StoneLantern）
+local function stoneLanternSpec(id: string, x: number, z: number): BuildingSpec
+	local b = newCastleBuilding(id, "StoneLantern", x, z, Vector3.new(4, 1, 4))
+	local P = CASTLE_PALETTE
+	addPart(b, { name = "Post", kind = "Normal", shape = "Cylinder", size = Vector3.new(5, 1.6, 1.6), offset = Vector3.new(0, 2.5, 0), weldTo = { "Base" }, color = P.LanternStone, material = Enum.Material.Slate })
+	addPart(b, { name = "Firebox", kind = "Fragile", shape = "Block", size = Vector3.new(2.6, 2.4, 2.6), offset = Vector3.new(0, 6.2, 0), weldTo = { "Post" }, minSupports = 1, color = P.LanternStone, material = Enum.Material.Slate })
+	addDecor(b, "Post", "Foot", "Block", Vector3.new(3, 0.6, 3), CFrame.new(0, 0.3, 0), P.LanternStone, Enum.Material.Slate)
+	addDecor(b, "Firebox", "Light", "Block", Vector3.new(1.6, 1.4, 2.7), CFrame.new(0, 6.2, 0), P.LanternLight, Enum.Material.Neon)
+	addDecor(b, "Firebox", "Cap", "Block", Vector3.new(3.8, 0.7, 3.8), CFrame.new(0, 7.75, 0), P.LanternStone, Enum.Material.Slate)
+	addDecor(b, "Firebox", "Top", "Ball", Vector3.one * 1.1, CFrame.new(0, 8.4, 0), P.LanternStone, Enum.Material.Slate)
+	table.insert(b.lights, { attachTo = "Firebox", color = P.LanternLight, range = 14, brightness = 1.5 })
+	return b
+end
+
+-- 桜の木（幹＝Fragile、花は桃色の球の飾り。CatalogId = SakuraTree）
+local function sakuraSpec(id: string, x: number, z: number): BuildingSpec
+	local b = newCastleBuilding(id, "SakuraTree", x, z, Vector3.new(4, 1, 4))
+	local P = CASTLE_PALETTE
+	addPart(b, { name = "Trunk", kind = "Fragile", shape = "Cylinder", size = Vector3.new(9, 1.6, 1.6), offset = Vector3.new(0, 4.5, 0), weldTo = { "Base" }, color = P.Trunk, material = Enum.Material.Wood })
+	for k, p in { { 0, 10.5, 0, 8 }, { 2.6, 9.2, 1.4, 6 }, { -2.4, 9.6, -1.2, 6.5 }, { 0.8, 12.2, -1.6, 5 } } do
+		addDecor(b, "Trunk", `Bloom{k}`, "Ball", Vector3.one * p[4], CFrame.new(p[1], p[2], p[3]), if k % 2 == 0 then P.Sakura2 else P.Sakura1, Enum.Material.SmoothPlastic)
+	end
+	return b
+end
+
+-- 松の木（幹＝Fragile、葉は平たい円柱を重ねた飾り。CatalogId = PineTree）
+local function pineSpec(id: string, x: number, z: number): BuildingSpec
+	local b = newCastleBuilding(id, "PineTree", x, z, Vector3.new(4, 1, 4))
+	local P = CASTLE_PALETTE
+	addPart(b, { name = "Trunk", kind = "Fragile", shape = "Cylinder", size = Vector3.new(12, 1.6, 1.6), offset = Vector3.new(0, 6, 0), weldTo = { "Base" }, color = P.Trunk, material = Enum.Material.Wood })
+	for k, p in { { 0.5, 6.5, 9 }, { -0.6, 9.5, 7.5 }, { 0.3, 12.3, 5.5 } } do
+		addDecor(b, "Trunk", `Needles{k}`, "Cylinder", Vector3.new(1.6, p[3], p[3]), CFrame.new(p[1], p[2], 0), P.Pine, Enum.Material.Grass)
+	end
+	return b
+end
+
+local function buildCastleLayout(): { BuildingSpec }
+	local list: { BuildingSpec } = { castleSpec() }
+	for i, p in CASTLE.Yagura.positions do
+		table.insert(list, yaguraSpec(`Yagura{i}`, p.X, p.Y))
+	end
+	for i, p in CASTLE.Carts.positions do
+		table.insert(list, powderCartSpec(`PowderCart{i}`, p.X, p.Y))
+	end
+	for i, p in CASTLE.Lanterns.positions do
+		table.insert(list, stoneLanternSpec(`Lantern{i}`, p.X, p.Y))
+	end
+	for i, p in CASTLE.Sakura.positions do
+		table.insert(list, sakuraSpec(`Sakura{i}`, p.X, p.Y))
+	end
+	for i, p in CASTLE.Pines.positions do
+		table.insert(list, pineSpec(`Pine{i}`, p.X, p.Y))
+	end
+	return list
+end
+
+-- ============================================================
 -- 生成
 -- ============================================================
 
@@ -1356,6 +1980,9 @@ local KIND_STYLE: { [DestructibleKind]: { tag: string, color: Color3, material: 
 
 local ARENA_STYLE = Config.ArenaStyle
 
+-- Phase 9：アリーナと遠景の見た目の種類（寸法・反射壁・発射ラインはどちらも同じ）
+type Theme = "Town" | "Castle"
+
 local StageBuilder = {}
 
 -- Phase 7：プレイヤーごとのアリーナ（原点にずらした複製）。GameServer が持ち、各関数に渡す
@@ -1363,6 +1990,9 @@ export type ArenaContext = {
 	player: Player,
 	origin: Vector3, -- このアリーナの原点（ワールド座標。Y・Z は 0）
 	folder: Folder, -- Workspace.Arenas.Arena_<UserId>
+	stageId: string, -- Phase 9：現在のステージ
+	arena: Model?, -- 現在のアリーナ（床・反射壁・フィールド）
+	scenery: Model?, -- 現在の遠景
 	townTemplate: Model, -- 原点にずらした街の複製（ServerStorage。リセットで Clone する）
 	town: Model?, -- 現在の街
 	weldIndex: { [BasePart]: { WeldConstraint } },
@@ -1371,10 +2001,9 @@ export type ArenaContext = {
 	spawn: SpawnLocation?,
 }
 
--- 原点に作った雛形（ServerStorage.DSA_Templates）
-local arenaTemplate: Model? = nil
-local sceneryTemplate: Model? = nil
-local townTemplate: Model? = nil
+-- 原点に作った雛形（ServerStorage.DSA_Templates.<ステージ ID>）
+type StageTemplates = { arena: Model, scenery: Model, town: Model }
+local stageTemplates: { [string]: StageTemplates } = {}
 
 -- 溶接の索引（パーツ → そのパーツに接続している StageWeld のリスト）。アリーナごとに、構築時とリセット後に作り直す
 local function addToIndex(index: { [BasePart]: { WeldConstraint } }, part: BasePart?, weld: WeldConstraint)
@@ -1464,6 +2093,8 @@ end
 local function partTypeOf(shape: ShapeName): Enum.PartType
 	if shape == "Ball" then
 		return Enum.PartType.Ball
+	elseif shape == "Wedge" then
+		return Enum.PartType.Wedge
 	elseif shape == "Cylinder" or shape == "CylinderX" or shape == "CylinderZ" then
 		return Enum.PartType.Cylinder
 	end
@@ -1611,7 +2242,7 @@ end
 -- アリーナ（床・反射壁）は発射ラインのすぐ手前（ArenaRearMargin）で終わり、その手前全体がフィールドになる。
 -- 街との境に見えない柵（ReflectWall グループなので弾は通り抜け、キャラクターは街へ入れない）、
 -- 外周（左右・手前）に低い壁と見えない柵、キャラクターの出現位置を置く
-local function buildField(arena: Instance)
+local function buildField(arena: Instance, theme: Theme)
 	local f = Config.Field
 	local s = ARENA_STYLE
 	local halfW = Config.ArenaHalfWidth
@@ -1626,8 +2257,9 @@ local function buildField(arena: Instance)
 	-- 床（広場のタイル）
 	local floor = newPart("FieldFloor", Vector3.new(2 * (fieldHalfW + wt), Config.FloorThickness, depth + wt), CFrame.new(0, floorY - Config.FloorThickness / 2, zMid + wt / 2), arena)
 	floor.Anchored = true
-	floor.Color = f.PlazaColor
-	floor.Material = f.PlazaMaterial
+	local castle = theme == "Castle"
+	floor.Color = if castle then Config.CastleArena.PlazaColor else f.PlazaColor
+	floor.Material = if castle then Config.CastleArena.PlazaMaterial else f.PlazaMaterial
 
 	local function invisibleBarrier(name: string, size: Vector3, center: Vector3)
 		local part = newPart(name, size, CFrame.new(center), arena)
@@ -1641,8 +2273,8 @@ local function buildField(arena: Instance)
 		local part = newPart(name, size, CFrame.new(center), arena)
 		part.Anchored = true
 		part.CanQuery = false
-		part.Color = s.WallColor
-		part.Material = s.WallMaterial
+		part.Color = if castle then Config.CastleArena.EdgeWallColor else s.WallColor
+		part.Material = if castle then Config.CastleArena.EdgeWallMaterial else s.WallMaterial
 	end
 	local barrierY = floorY + f.BarrierHeight / 2
 	local edgeY = floorY + f.EdgeWallHeight / 2
@@ -1683,10 +2315,62 @@ local function buildField(arena: Instance)
 
 end
 
-local function buildArena(): Model
+-- Phase 9：城壁（塀）の見た目：石垣の上に白壁（こげ茶の柱）、いちばん上に瓦屋根。
+-- center は壁の中心線（X, Z）、axis は壁が伸びる向き（水平の単位ベクトル）、length は長さ
+local function decorateCastleWall(name: string, center: Vector3, axis: Vector3, length: number, parent: Instance)
+	local C = Config.CastleArena
+	local wt = Config.WallThickness
+	local floorY = Config.FloorTopY
+	local normal = Vector3.new(-axis.Z, 0, axis.X)
+	local basis = CFrame.fromMatrix(Vector3.zero, axis, Vector3.yAxis, normal)
+	local function at(offset: Vector3): CFrame
+		return CFrame.new(center) * basis * CFrame.new(offset)
+	end
+	-- 石垣
+	newArenaDecor(`{name}_Stone`, Vector3.new(length, C.StoneHeight, wt + 0.6), at(Vector3.new(0, floorY + C.StoneHeight / 2, 0)), C.StoneColor, C.StoneMaterial, parent)
+	-- 白壁と柱・横木
+	local plasterY = floorY + C.StoneHeight + C.PlasterHeight / 2
+	newArenaDecor(`{name}_Plaster`, Vector3.new(length, C.PlasterHeight, wt), at(Vector3.new(0, plasterY, 0)), C.PlasterColor, Enum.Material.Plaster, parent)
+	local posts = math.floor(length / C.BeamSpacing)
+	for i = 0, posts do
+		local x = -length / 2 + i * (length / math.max(1, posts))
+		newArenaDecor(`{name}_Post`, Vector3.new(0.9, C.PlasterHeight, wt + 0.3), at(Vector3.new(x, plasterY, 0)), C.BeamColor, Enum.Material.Wood, parent)
+	end
+	newArenaDecor(`{name}_Beam`, Vector3.new(length, 0.7, wt + 0.3), at(Vector3.new(0, floorY + C.StoneHeight + 0.35, 0)), C.BeamColor, Enum.Material.Wood, parent)
+	-- 瓦屋根：壁の両側へ下がる2枚のくさび（高い面が壁の中心）と棟
+	local roofY = floorY + C.StoneHeight + C.PlasterHeight
+	local half = wt / 2 + C.TileOverhang
+	for _, s in { -1, 1 } do
+		local pos = at(Vector3.new(0, roofY + C.TileHeight / 2, s * half / 2)).Position
+		local outward = (at(Vector3.new(0, 0, s)).Position - at(Vector3.zero).Position).Unit
+		local tile = newArenaDecor(`{name}_Tile`, Vector3.new(length, C.TileHeight, half), CFrame.lookAt(pos, pos + outward), C.TileColor, Enum.Material.Slate, parent)
+		tile.Shape = Enum.PartType.Wedge
+		tile.Size = Vector3.new(length, C.TileHeight, half)
+	end
+	newArenaDecor(`{name}_Ridge`, Vector3.new(length, 0.8, 1.4), at(Vector3.new(0, roofY + C.TileHeight + 0.2, 0)), C.TileColor, Enum.Material.Slate, parent)
+end
 
+-- Phase 9：城内の広場の地面：発射ラインから城門へ続く石の参道と、その両脇の白砂利
+local function buildCastleGrounds(arena: Instance)
+	local C = Config.CastleArena
+	local t = ARENA_STYLE.MarkingThickness
+	local floorY = Config.FloorTopY
+	local zFrom = Config.LaunchLineZ + Config.ArenaRearMargin
+	local zTo = Config.BackWallZ
+	local length = zFrom - zTo
+	local zMid = (zFrom + zTo) / 2
+	newArenaDecor("Path", Vector3.new(C.PathWidth, t, length), CFrame.new(0, floorY + t / 2, zMid), C.PathColor, C.PathMaterial, arena)
+	for _, side in { -1, 1 } do
+		local x = side * (C.PathWidth / 2 + C.GravelWidth / 2)
+		newArenaDecor("Gravel", Vector3.new(C.GravelWidth, t * 0.5, length), CFrame.new(x, floorY + t / 4, zMid), C.GravelColor, C.GravelMaterial, arena)
+	end
+end
+
+local function buildArena(theme: Theme): Model
 	local arena = newPersistentContainer("Arena")
 	local s = ARENA_STYLE
+	local castle = theme == "Castle"
+	local C = Config.CastleArena
 
 	local halfW = Config.ArenaHalfWidth
 	local wt = Config.WallThickness
@@ -1703,12 +2387,16 @@ local function buildArena(): Model
 		arena
 	)
 	floor.Anchored = true
-	floor.Color = s.FloorColor
-	floor.Material = s.FloorMaterial
+	floor.Color = if castle then C.FloorColor else s.FloorColor
+	floor.Material = if castle then C.FloorMaterial else s.FloorMaterial
 
-	buildRoads(arena)
+	if castle then
+		buildCastleGrounds(arena)
+	else
+		buildRoads(arena)
+	end
 
-	-- 左右の反射壁：発射エリアから奥壁まで連続（重厚なコンクリート防壁）
+	-- 左右の反射壁：発射エリアから奥壁まで連続（町：重厚なコンクリート防壁／城：石垣と白壁と瓦屋根の塀）
 	local sideLength = zFront - Config.BackWallZ
 	local sideMid = (zFront + Config.BackWallZ) / 2
 	for _, side in { -1, 1 } do
@@ -1720,13 +2408,19 @@ local function buildArena(): Model
 			arena
 		)
 		wall.Anchored = true
+		wall.CastShadow = false
+		wall.CollisionGroup = Config.CollisionGroups.ReflectWall
+		CollectionService:AddTag(wall, Config.Tags.ReflectWall)
+		if castle then
+			-- 城：反射の判定の壁は見えなくし、塀（見た目だけ）を重ねる
+			wall.Transparency = 1
+			decorateCastleWall(wallName, Vector3.new(side * (halfW + wt / 2), 0, sideMid), Vector3.zAxis, sideLength, arena)
+			continue
+		end
 		-- 壁のパーツ（反射の判定）は透けるガラスにし、下にコンクリートの腰壁（見た目だけ）を重ねる
 		wall.Color = s.WallGlassColor
 		wall.Material = Enum.Material.Glass
 		wall.Transparency = s.WallGlassTransparency
-		wall.CastShadow = false
-		wall.CollisionGroup = Config.CollisionGroups.ReflectWall
-		CollectionService:AddTag(wall, Config.Tags.ReflectWall)
 		newArenaDecor(
 			`{wallName}_Base`,
 			Vector3.new(wt + 0.1, s.WallBaseHeight, sideLength),
@@ -1757,31 +2451,36 @@ local function buildArena(): Model
 		arena
 	)
 	backWall.Anchored = true
-	backWall.Color = s.WallGlassColor
-	backWall.Material = Enum.Material.Glass
-	backWall.Transparency = s.WallGlassTransparency
 	backWall.CastShadow = false
 	backWall.CollisionGroup = Config.CollisionGroups.ReflectWall
 	CollectionService:AddTag(backWall, Config.Tags.BackWall)
-	newArenaDecor(
-		"BackWall_Base",
-		Vector3.new(2 * (halfW + wt), s.WallBaseHeight, wt + 0.1),
-		CFrame.new(0, floorY + s.WallBaseHeight / 2, Config.BackWallZ - wt / 2),
-		s.BackWallColor,
-		s.WallMaterial,
-		arena
-	)
-	decorateWall("BackWall", CFrame.new(0, 0, Config.BackWallZ), 2 * halfW, s.BackWallNeonColor, arena)
-	newArenaDecor(
-		"BackWall_Cap",
-		Vector3.new(2 * (halfW + wt), s.WallCapHeight, wt + s.WallCapOverhang),
-		CFrame.new(0, floorY + Config.WallHeight + s.WallCapHeight / 2, Config.BackWallZ - wt / 2),
-		s.WallCapColor,
-		Enum.Material.Concrete,
-		arena
-	)
+	if castle then
+		backWall.Transparency = 1
+		decorateCastleWall("BackWall", Vector3.new(0, 0, Config.BackWallZ - wt / 2), Vector3.xAxis, 2 * (halfW + wt), arena)
+	else
+		backWall.Color = s.WallGlassColor
+		backWall.Material = Enum.Material.Glass
+		backWall.Transparency = s.WallGlassTransparency
+		newArenaDecor(
+			"BackWall_Base",
+			Vector3.new(2 * (halfW + wt), s.WallBaseHeight, wt + 0.1),
+			CFrame.new(0, floorY + s.WallBaseHeight / 2, Config.BackWallZ - wt / 2),
+			s.BackWallColor,
+			s.WallMaterial,
+			arena
+		)
+		decorateWall("BackWall", CFrame.new(0, 0, Config.BackWallZ), 2 * halfW, s.BackWallNeonColor, arena)
+		newArenaDecor(
+			"BackWall_Cap",
+			Vector3.new(2 * (halfW + wt), s.WallCapHeight, wt + s.WallCapOverhang),
+			CFrame.new(0, floorY + Config.WallHeight + s.WallCapHeight / 2, Config.BackWallZ - wt / 2),
+			s.WallCapColor,
+			Enum.Material.Concrete,
+			arena
+		)
+	end
 
-	buildField(arena)
+	buildField(arena, theme)
 
 	-- 発射ラインのマーカー（判定には関与しない）
 	local marker = newPart(
@@ -1795,7 +2494,7 @@ local function buildArena(): Model
 	marker.CanQuery = false
 	marker.CanTouch = false
 	marker.Material = Enum.Material.Neon
-	marker.Color = s.LaunchLineColor
+	marker.Color = if castle then C.LaunchLineColor else s.LaunchLineColor
 
 	return arena
 end
@@ -1846,7 +2545,7 @@ local function applyLighting()
 	atmosphere.Parent = Lighting
 end
 
-local function buildBuilding(spec: BuildingSpec, town: Model)
+local function buildBuilding(spec: BuildingSpec, town: Model, groundAt: (x: number, z: number) -> number)
 	local model = Instance.new("Model")
 	model.Name = spec.id
 
@@ -1856,7 +2555,7 @@ local function buildBuilding(spec: BuildingSpec, town: Model)
 		return CFrame.new(cf.Position * k) * cf.Rotation
 	end
 	local ox, oz = spec.origin.X * WORLD, spec.origin.Y * WORLD
-	local originCf = CFrame.new(ox, groundYAt(ox, oz), oz) * CFrame.Angles(0, math.rad(spec.yaw), 0)
+	local originCf = CFrame.new(ox, groundAt(ox, oz), oz) * CFrame.Angles(0, math.rad(spec.yaw), 0)
 
 	-- 土台：アンカーし、地面の中に埋めて見えなくする（溶接の固定点としてだけ使う）
 	local baseSize = spec.baseSize * k
@@ -1873,7 +2572,7 @@ local function buildBuilding(spec: BuildingSpec, town: Model)
 	for _, p in spec.parts do
 		assert(byName[p.name] == nil, `StageBuilder: duplicate part '{p.name}' in '{spec.id}'`)
 		local style = KIND_STYLE[p.kind]
-		local cf = originCf * CFrame.new(p.offset * k) * shapeRotation(p.shape)
+		local cf = originCf * CFrame.new(p.offset * k) * CFrame.Angles(0, math.rad(p.rotY or 0), 0) * shapeRotation(p.shape)
 		local size = p.size * k
 		local part = newPart(p.name, size, cf, model)
 		part.Shape = partTypeOf(p.shape)
@@ -1966,9 +2665,9 @@ local function buildBuilding(spec: BuildingSpec, town: Model)
 	end
 
 	-- 黄金のオーラ：建物の陰でも見えるよう、手前に重ねて描く
-	if spec.aura then
-		local host = byName[spec.aura]
-		assert(host, `StageBuilder: aura host '{spec.aura}' not found in '{spec.id}'`)
+	for _, auraName in spec.aura or {} do
+		local host = byName[auraName]
+		assert(host, `StageBuilder: aura host '{auraName}' not found in '{spec.id}'`)
 		local highlight = Instance.new("Highlight")
 		highlight.Name = "GoldenAura"
 		highlight.FillColor = ICON_COLORS.Gold
@@ -1982,15 +2681,16 @@ local function buildBuilding(spec: BuildingSpec, town: Model)
 	model.Parent = town
 end
 
-local function buildTown(): Model
+-- 街（破壊対象の建物の集まり）を作る。layout は建物の一覧、groundAt は建物原点の地面の高さ
+local function buildTown(stageId: string, layout: { BuildingSpec }, groundAt: (x: number, z: number) -> number): Model
 	local town = newPersistentContainer("Town")
 	local partCount, decorCount = 0, 0
-	for _, spec in buildLayout() do
-		buildBuilding(spec, town)
+	for _, spec in layout do
+		buildBuilding(spec, town, groundAt)
 		partCount += #spec.parts
 		decorCount += #spec.decor
 	end
-	print(`[StageBuilder] town built: destructible parts={partCount} decor parts={decorCount}`)
+	print(`[StageBuilder] {stageId} town built: destructible parts={partCount} decor parts={decorCount}`)
 	return town
 end
 
@@ -2038,8 +2738,72 @@ local function buildSky()
 	clouds.Parent = terrain
 end
 
-local function buildScenery(): Model
+local function finishScenery(scenery: Model, theme: Theme): Model
+	local count = 0
+	for _, d in scenery:GetDescendants() do
+		if d:IsA("BasePart") then
+			count += 1
+		end
+	end
+	print(`[StageBuilder] {theme} scenery parts: {count}`)
+	return scenery
+end
+
+type SceneryDecor = (name: string, size: Vector3, cframe: CFrame, color: Color3, material: Enum.Material, shadow: boolean) -> Part
+
+-- Phase 9：城の遠景（対岸の森・雪化粧した富士山風の山・両脇の低い山並み）
+local function buildCastleFarScenery(decor: SceneryDecor, centerZ: number, waterY: number, rng: Random)
+	local CS = Config.CastleScenery
+	local floorY = Config.FloorTopY
+	local landHeight = Config.Scenery.LandThickness
+
+	-- 対岸の森：低い陸地の上に、大小の緑の球（遠いほど青みがかった薄い色）
+	local farthest = 0
+	for _, forest in CS.Forests do
+		farthest = math.max(farthest, forest.center.Magnitude + forest.size.Magnitude / 2)
+	end
+	for fi, forest in CS.Forests do
+		local cx, cz = forest.center.X, centerZ + forest.center.Y
+		decor(`ForestLand{fi}`, Vector3.new(forest.size.X + 40, landHeight, forest.size.Y + 40), CFrame.new(cx, floorY - 1 - landHeight / 2, cz), CS.GrassColor, Enum.Material.Grass, false)
+		for ti = 1, forest.count do
+			local x = cx + rng:NextNumber(-forest.size.X / 2, forest.size.X / 2)
+			local z = cz + rng:NextNumber(-forest.size.Y / 2, forest.size.Y / 2)
+			local size = rng:NextNumber(CS.ForestSize.Min, CS.ForestSize.Max)
+			local t = math.clamp(Vector2.new(x, z - centerZ).Magnitude / math.max(1, farthest), 0, 1)
+			local tree = decor(`Forest{fi}_{ti}`, Vector3.one * size, CFrame.new(x, floorY - 1 + size * 0.3, z), CS.ForestColor:Lerp(CS.ForestFarColor, t), Enum.Material.Grass, false)
+			tree.Shape = Enum.PartType.Ball
+		end
+	end
+
+	-- 富士山風の山：円柱を段々に重ねた円すい（上の段は雪）
+	local F = CS.Fuji
+	local layerHeight = F.height / F.layers
+	for i = 0, F.layers - 1 do
+		local diameter = F.baseDiameter * (1 - i / F.layers) + 40
+		local snow = i >= F.layers - F.snowLayers
+		local layer = decor(
+			`Fuji{i + 1}`,
+			Vector3.new(layerHeight + 1, diameter, diameter),
+			CFrame.new(F.center.X, waterY + layerHeight * (i + 0.5), centerZ + F.center.Y) * CFrame.Angles(0, 0, math.rad(90)),
+			if snow then CS.SnowColor else CS.FujiColor,
+			if snow then Enum.Material.Snow else Enum.Material.Rock,
+			false
+		)
+		layer.Shape = Enum.PartType.Cylinder
+		layer.Size = Vector3.new(layerHeight + 1, diameter, diameter)
+	end
+
+	-- 両脇の低い山並み（半分沈めた球）
+	for hi, h in CS.Hills do
+		local hill = decor(`Hill{hi}`, Vector3.one * h.size, CFrame.new(h.center.X, waterY - h.size * Config.Scenery.MountainSink, centerZ + h.center.Y), CS.HillColor, Enum.Material.Grass, false)
+		hill.Shape = Enum.PartType.Ball
+	end
+end
+
+local function buildScenery(theme: Theme): Model
 	local S = Config.Scenery
+	local CS = Config.CastleScenery
+	local castle = theme == "Castle"
 
 	local scenery = newPersistentContainer("Scenery")
 	local floorY = Config.FloorTopY
@@ -2066,32 +2830,34 @@ local function buildScenery(): Model
 		"Grass",
 		Vector3.new(maxX - minX, landHeight, maxZ - minZ),
 		CFrame.new(0, grassTop - landHeight / 2, (minZ + maxZ) / 2),
-		S.GrassColor,
+		if castle then CS.GrassColor else S.GrassColor,
 		Enum.Material.Grass,
 		true
 	)
-	-- 岸壁：緑地の外周を囲むコンクリートの縁（水面まで落ちる側面）
+	-- 岸壁：緑地の外周を囲む縁（水面まで落ちる側面。町はコンクリート、城は堀の石垣）
 	local q = S.QuayWidth
 	local quayHeight = landHeight + 0.1
 	local quayY = grassTop + 0.05 - quayHeight / 2
 	local spanX = maxX - minX + 2 * q
-	decor("QuayBack", Vector3.new(spanX, quayHeight, q), CFrame.new(0, quayY, minZ - q / 2), S.QuayColor, Enum.Material.Concrete, true)
-	decor("QuayFront", Vector3.new(spanX, quayHeight, q), CFrame.new(0, quayY, maxZ + q / 2), S.QuayColor, Enum.Material.Concrete, true)
+	local quayColor = if castle then CS.QuayColor else S.QuayColor
+	local quayMaterial = if castle then Enum.Material.Slate else Enum.Material.Concrete
+	decor("QuayBack", Vector3.new(spanX, quayHeight, q), CFrame.new(0, quayY, minZ - q / 2), quayColor, quayMaterial, true)
+	decor("QuayFront", Vector3.new(spanX, quayHeight, q), CFrame.new(0, quayY, maxZ + q / 2), quayColor, quayMaterial, true)
 	for _, side in { -1, 1 } do
 		decor(
 			if side < 0 then "QuayLeft" else "QuayRight",
 			Vector3.new(q, quayHeight, maxZ - minZ),
 			CFrame.new(side * (maxX + q / 2), quayY, (minZ + maxZ) / 2),
-			S.QuayColor,
-			Enum.Material.Concrete,
+			quayColor,
+			quayMaterial,
 			true
 		)
 	end
 
-	-- 緑地の木（アリーナの壁・フィールドの柵より外側の帯に並べる）
+	-- 緑地の木（アリーナの壁・フィールドの柵より外側の帯に並べる）。城は桜と松を交互に
 	local rng = Random.new(S.Seed)
 	local innerX = Config.ArenaHalfWidth + wt + 6
-	for i = 1, S.TreeCount do
+	for i = 1, if castle then CS.TreeCount else S.TreeCount do
 		local side = if i % 2 == 0 then 1 else -1
 		local x: number
 		local z = rng:NextNumber(minZ + 6, maxZ - 6)
@@ -2101,8 +2867,21 @@ local function buildScenery(): Model
 			x = side * rng:NextNumber(innerX, maxX - 6) -- アリーナの横
 		end
 		local h = rng:NextNumber(6, 10)
-		decor(`TreeTrunk{i}`, Vector3.new(1.4, h, 1.4), CFrame.new(x, grassTop + h / 2, z), S.TreeTrunkColor, Enum.Material.Wood, true)
-		local leaf = decor(`TreeLeaf{i}`, Vector3.one * rng:NextNumber(7, 11), CFrame.new(x, grassTop + h + 2, z), S.TreeLeafColor, Enum.Material.Grass, true)
+		if castle and i % 4 < 2 then
+			-- 松：幹と、平たい円柱を重ねた葉
+			decor(`TreeTrunk{i}`, Vector3.new(1.4, h + 4, 1.4), CFrame.new(x, grassTop + (h + 4) / 2, z), CS.TrunkColor, Enum.Material.Wood, true)
+			for k = 1, 3 do
+				local d = 10 - k * 2
+				local layer = decor(`TreeLeaf{i}_{k}`, Vector3.new(1.4, d, d), CFrame.new(x, grassTop + h + k * 2, z) * CFrame.Angles(0, 0, math.rad(90)), CS.PineColor, Enum.Material.Grass, true)
+				layer.Shape = Enum.PartType.Cylinder
+				layer.Size = Vector3.new(1.4, d, d)
+			end
+			continue
+		end
+		local trunkColor = if castle then CS.TrunkColor else S.TreeTrunkColor
+		decor(`TreeTrunk{i}`, Vector3.new(1.4, h, 1.4), CFrame.new(x, grassTop + h / 2, z), trunkColor, Enum.Material.Wood, true)
+		local leafColor = if castle then (if i % 2 == 0 then CS.SakuraColor else CS.SakuraColor2) else S.TreeLeafColor
+		local leaf = decor(`TreeLeaf{i}`, Vector3.one * rng:NextNumber(7, 11), CFrame.new(x, grassTop + h + 2, z), leafColor, if castle then Enum.Material.SmoothPlastic else Enum.Material.Grass, true)
 		leaf.Shape = Enum.PartType.Ball
 	end
 
@@ -2119,12 +2898,17 @@ local function buildScenery(): Model
 				`Water{ix}_{iz}`,
 				Vector3.new(tileX, 2, tileZ),
 				CFrame.new((ix - halfX) * tileX, waterY - 1, centerZ + (iz - halfZ) * tileZ),
-				S.WaterColor,
+				if castle then CS.WaterColor else S.WaterColor,
 				Enum.Material.SmoothPlastic,
 				false
 			)
 			water.Reflectance = S.WaterReflectance
 		end
+	end
+
+	if castle then
+		buildCastleFarScenery(decor, centerZ, waterY, rng)
+		return finishScenery(scenery, theme)
 	end
 
 	-- 遠景のシルエットのビル群：海に浮かぶ埋立地の上に、大小のビルを並べる
@@ -2204,14 +2988,7 @@ local function buildScenery(): Model
 		mountain.Shape = Enum.PartType.Ball
 	end
 
-	local count = 0
-	for _, d in scenery:GetDescendants() do
-		if d:IsA("BasePart") then
-			count += 1
-		end
-	end
-	print(`[StageBuilder] scenery parts: {count}`)
-	return scenery
+	return finishScenery(scenery, theme)
 end
 
 local function newFolder(name: string, parent: Instance): Folder
@@ -2225,7 +3002,88 @@ local function newFolder(name: string, parent: Instance): Folder
 	return folder
 end
 
--- 起動時に一度だけ：ライティング・空（全員共通）と、原点に作ったアリーナ・遠景・街の雛形（ServerStorage）を用意する。
+-- Phase 9：ステージごとの作り方（見た目の種類・建物の一覧・建物原点の地面の高さ）
+type StageRecipe = { theme: Theme, layout: () -> { BuildingSpec }, groundAt: (x: number, z: number) -> number }
+local STAGE_RECIPES: { [string]: StageRecipe } = {
+	Stage1_Town = { theme = "Town", layout = buildLayout, groundAt = groundYAt },
+	Stage2_Castle = {
+		theme = "Castle",
+		layout = buildCastleLayout,
+		groundAt = function(_x: number, _z: number): number
+			return Config.FloorTopY -- 歩道がないので、どこも床の上面
+		end,
+	},
+}
+
+-- 図鑑で1つのパーツだけ見せる CatalogId（左右に離れた同じ物を2つとも写すと小さくなるため）
+local CATALOG_SINGLE_PART: { [string]: boolean } = {
+	GoldenShachihoko = true,
+}
+
+-- Phase 9：図鑑の見た目（ReplicatedStorage.DSA_Catalog.<CatalogId>）。雛形の街から、その CatalogId を持つ
+-- パーツ（飾りの子を含む）を最初の建物から複製する。タグ・溶接・光・オーラは外し、すべてアンカーする（見るだけ）
+local function buildCatalogModels(townsByStage: { [string]: Model })
+	local old = ReplicatedStorage:FindFirstChild("DSA_Catalog")
+	if old then
+		old:Destroy()
+	end
+	local folder = Instance.new("Folder")
+	folder.Name = "DSA_Catalog"
+	local made: { [string]: boolean } = {}
+	for _, stage in Config.Stages do
+		local town = townsByStage[stage.Id]
+		if not town then
+			continue
+		end
+		for _, building in town:GetChildren() do
+			local groups: { [string]: { BasePart } } = {}
+			for _, part in building:GetChildren() do
+				local id = part:GetAttribute("CatalogId")
+				if part:IsA("BasePart") and typeof(id) == "string" and not made[id] then
+					groups[id] = groups[id] or {}
+					if not (CATALOG_SINGLE_PART[id] and #groups[id] > 0) then
+						table.insert(groups[id], part)
+					end
+				end
+			end
+			for id, parts in groups do
+				made[id] = true
+				local model = Instance.new("Model")
+				model.Name = id
+				for _, part in parts do
+					local copy = part:Clone()
+					for _, inst in copy:GetDescendants() do
+						if inst:IsA("WeldConstraint") or inst:IsA("Light") or inst:IsA("Highlight") then
+							inst:Destroy()
+						end
+					end
+					for _, inst in { copy :: Instance, table.unpack(copy:GetDescendants()) } do
+						for _, tag in CollectionService:GetTags(inst) do
+							CollectionService:RemoveTag(inst, tag)
+						end
+						if inst:IsA("BasePart") then
+							inst.Anchored = true
+							inst.CanCollide = false
+							inst.CanQuery = false
+							inst.CanTouch = false
+						end
+					end
+					copy.Parent = model
+				end
+				model.Parent = folder
+			end
+		end
+	end
+	for _, item in Config.CatalogItems do
+		if not made[item.Id] then
+			warn(`[StageBuilder] catalog item {item.Id} has no parts in {item.Stage}`)
+		end
+	end
+	folder.Parent = ReplicatedStorage
+end
+
+-- 起動時に一度だけ：ライティング・空（全員共通）と、ステージごとに原点に作ったアリーナ・遠景・街の雛形
+-- （ServerStorage.DSA_Templates.<ステージ ID>）、図鑑の見た目を用意する。
 -- 以前の版の Workspace 直下のアリーナ・街・遠景や、プレースに元からある出現位置は取り除く
 function StageBuilder.build()
 	applyLighting()
@@ -2258,15 +3116,21 @@ function StageBuilder.build()
 		oldTemplates:Destroy()
 	end
 	local templates = newFolder("DSA_Templates", ServerStorage)
-	local arena = buildArena()
-	arena.Parent = templates
-	arenaTemplate = arena
-	local scenery = buildScenery()
-	scenery.Parent = templates
-	sceneryTemplate = scenery
-	local town = buildTown()
-	town.Parent = templates
-	townTemplate = town
+	local towns: { [string]: Model } = {}
+	for _, stage in Config.Stages do
+		local recipe = STAGE_RECIPES[stage.Id]
+		assert(recipe, `StageBuilder: no recipe for stage {stage.Id}`)
+		local stageFolder = newFolder(stage.Id, templates)
+		local arena = buildArena(recipe.theme)
+		arena.Parent = stageFolder
+		local scenery = buildScenery(recipe.theme)
+		scenery.Parent = stageFolder
+		local town = buildTown(stage.Id, recipe.layout(), recipe.groundAt)
+		town.Parent = stageFolder
+		stageTemplates[stage.Id] = { arena = arena, scenery = scenery, town = town }
+		towns[stage.Id] = town
+	end
+	buildCatalogModels(towns)
 
 	newFolder("Arenas", Workspace)
 end
@@ -2278,36 +3142,27 @@ local function cloneAt(template: Model, origin: Vector3): Model
 	return model
 end
 
--- プレイヤー専用のアリーナを作る：Workspace.Arenas.Arena_<UserId> に、アリーナ・遠景・街・弾の入れ物を入れる
-function StageBuilder.createArena(player: Player, origin: Vector3): ArenaContext
-	local aT, sT, tT = arenaTemplate, sceneryTemplate, townTemplate
-	assert(aT and sT and tT, "StageBuilder.createArena called before build")
-	local arenas = newFolder("Arenas", Workspace)
-	local name = `Arena_{player.UserId}`
-	local old = arenas:FindFirstChild(name)
-	if old then
-		old:Destroy()
-	end
+function StageBuilder.isStage(stageId: unknown): boolean
+	return typeof(stageId) == "string" and stageTemplates[stageId] ~= nil
+end
 
-	local folder = Instance.new("Folder")
-	folder.Name = name
-	folder:SetAttribute("OwnerUserId", player.UserId)
-	folder:SetAttribute("ArenaOrigin", origin)
+-- アリーナ・遠景・街の雛形を、ステージ stageId のものに入れ替える（新しいものを置いてから古いものを消す。
+-- キャラクターが立っているフィールドの床が一瞬でも無くならないように）。街は新品の状態にする
+local function applyStage(ctx: ArenaContext, stageId: string)
+	local t = stageTemplates[stageId]
+	assert(t, `StageBuilder: unknown stage {stageId}`)
+	local player = ctx.player
+	local oldArena, oldScenery, oldTemplate = ctx.arena, ctx.scenery, ctx.townTemplate
 
-	local arena = cloneAt(aT, origin)
+	local arena = cloneAt(t.arena, ctx.origin)
 	makePersistentFor(arena, player)
-	arena.Parent = folder
-	local scenery = cloneAt(sT, origin)
+	arena.Parent = ctx.folder
+	local scenery = cloneAt(t.scenery, ctx.origin)
 	makePersistentFor(scenery, player)
-	scenery.Parent = folder
-
-	local bullets = Instance.new("Model")
-	bullets.Name = "Bullets"
-	makePersistentFor(bullets, player)
-	bullets.Parent = folder
+	scenery.Parent = ctx.folder
 
 	-- 原点にずらした街の雛形（リセットのたびに Clone する。ずらすのはここで一度だけ）
-	local playerTemplate = cloneAt(tT, origin)
+	local playerTemplate = cloneAt(t.town, ctx.origin)
 	playerTemplate.Name = `TownTemplate_{player.UserId}`
 	playerTemplate.Parent = newFolder("DSA_Templates", ServerStorage)
 
@@ -2319,21 +3174,77 @@ function StageBuilder.createArena(player: Player, origin: Vector3): ArenaContext
 	end
 	local spawn = arena:FindFirstChild("FieldSpawn", true)
 
+	ctx.stageId = stageId
+	ctx.arena = arena
+	ctx.scenery = scenery
+	ctx.townTemplate = playerTemplate
+	ctx.walls = walls
+	ctx.spawn = if spawn and spawn:IsA("SpawnLocation") then spawn else nil
+	ctx.folder:SetAttribute("StageId", stageId)
+
+	if oldArena then
+		oldArena:Destroy()
+	end
+	if oldScenery then
+		oldScenery:Destroy()
+	end
+	if (oldTemplate :: Model?) and oldTemplate ~= playerTemplate then
+		oldTemplate:Destroy()
+	end
+	StageBuilder.resetTown(ctx)
+end
+
+-- プレイヤー専用のアリーナを作る：Workspace.Arenas.Arena_<UserId> に、アリーナ・遠景・街・弾の入れ物を入れる
+function StageBuilder.createArena(player: Player, origin: Vector3, stageId: string): ArenaContext
+	assert(stageTemplates[stageId], "StageBuilder.createArena called before build (or unknown stage)")
+	local arenas = newFolder("Arenas", Workspace)
+	local name = `Arena_{player.UserId}`
+	local old = arenas:FindFirstChild(name)
+	if old then
+		old:Destroy()
+	end
+	local templatesFolder = ServerStorage:FindFirstChild("DSA_Templates")
+	local oldTemplate = if templatesFolder then templatesFolder:FindFirstChild(`TownTemplate_{player.UserId}`) else nil
+	if oldTemplate then
+		oldTemplate:Destroy()
+	end
+
+	local folder = Instance.new("Folder")
+	folder.Name = name
+	folder:SetAttribute("OwnerUserId", player.UserId)
+	folder:SetAttribute("ArenaOrigin", origin)
+
+	local bullets = Instance.new("Model")
+	bullets.Name = "Bullets"
+	makePersistentFor(bullets, player)
+	bullets.Parent = folder
+
 	local ctx: ArenaContext = {
 		player = player,
 		origin = origin,
 		folder = folder,
-		townTemplate = playerTemplate,
+		stageId = stageId,
+		arena = nil,
+		scenery = nil,
+		townTemplate = nil :: any, -- applyStage で入れる
 		town = nil,
 		weldIndex = {},
-		walls = walls,
+		walls = {},
 		bullets = bullets,
-		spawn = if spawn and spawn:IsA("SpawnLocation") then spawn else nil,
+		spawn = nil,
 	}
+	applyStage(ctx, stageId)
 	folder.Parent = arenas
-	StageBuilder.resetTown(ctx)
-	print(`[StageBuilder] arena created for {player.Name} at X={origin.X} (walls={#walls})`)
+	print(`[StageBuilder] arena created for {player.Name} at X={origin.X} stage={stageId} (walls={#ctx.walls})`)
 	return ctx
+end
+
+-- Phase 9：ステージを切り替える（そのプレイヤーのアリーナ・遠景・街を作り直す。ロード画面なし）。
+-- 弾・破片・導火線などの追跡情報の破棄は、呼び出し側（GameServer）がこの関数の前に行う
+function StageBuilder.switchStage(ctx: ArenaContext, stageId: string)
+	local started = os.clock()
+	applyStage(ctx, stageId)
+	print(`[StageBuilder] {ctx.player.Name} switched to {stageId} in {string.format("%.3f", os.clock() - started)}s (walls={#ctx.walls})`)
 end
 
 -- 街のリセット：そのアリーナの街を Destroy し、ずらした雛形を Clone して戻す。

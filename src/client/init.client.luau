@@ -28,6 +28,8 @@ local shotResultRemote = remoteFolder:WaitForChild(Config.RemoteNames.ShotResult
 local playResultRemote = remoteFolder:WaitForChild(Config.RemoteNames.PlayResult) :: RemoteEvent
 local endPlayRemote = remoteFolder:WaitForChild(Config.RemoteNames.EndPlay) :: RemoteEvent
 local scorePopupRemote = remoteFolder:WaitForChild(Config.RemoteNames.ScorePopup) :: RemoteEvent
+local selectStageRemote = remoteFolder:WaitForChild(Config.RemoteNames.SelectStage) :: RemoteEvent
+local profileRemote = remoteFolder:WaitForChild(Config.RemoteNames.Profile) :: RemoteEvent
 
 -- 自分専用のアリーナ（原点の属性・反射壁・弾の入れ物）が届いてから照準・演出を始める（Phase 7：マルチインスタンス化）
 ArenaClient.wait()
@@ -150,7 +152,34 @@ local gui = UIController.init({
 		print("[Client] retry")
 		startRemote:FireServer() -- サーバーは Finished からの Start を受け付け、リセット済みの街で即 Aiming にする
 	end,
+	onSelectStage = function(stageId: string)
+		print(`[Client] select stage {stageId}`)
+		selectStageRemote:FireServer(stageId) -- サーバーがアリーナを作り直し、新しいセッション（3発）を始める
+	end,
 })
+
+-- Phase 9：プロフィール（自己ベスト・順位・コイン・図鑑）。表示するだけ
+local function onProfile(value: unknown)
+	if typeof(value) ~= "table" then
+		return
+	end
+	local p = value :: any
+	if typeof(p.stageId) ~= "string" or typeof(p.bestScores) ~= "table" or typeof(p.catalog) ~= "table" then
+		return
+	end
+	if typeof(p.ranks) ~= "table" then
+		p.ranks = {}
+	end
+	if typeof(p.unlocked) ~= "table" then
+		p.unlocked = {}
+	end
+	if typeof(p.coins) ~= "number" then
+		p.coins = 0
+	end
+	UIController.setProfile(p :: Types.PublicProfile)
+end
+profileRemote.OnClientEvent:Connect(onProfile)
+
 AimController.init({
 	gui = gui,
 	fireRemote = fireRemote,

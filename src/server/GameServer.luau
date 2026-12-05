@@ -18,6 +18,8 @@ local StageBuilder = require(script.Parent.StageBuilder)
 local BulletService = require(script.Parent.BulletService)
 local DestructionManager = require(script.Parent.DestructionManager)
 local ScoreTracker = require(script.Parent.ScoreTracker)
+local DataManager = require(script.Parent.DataManager)
+local RankingService = require(script.Parent.RankingService)
 
 type SessionState = Types.SessionState
 type Remotes = Types.Remotes
@@ -35,9 +37,74 @@ type PlayerArena = {
 	ctx: StageBuilder.ArenaContext,
 	dm: DestructionManager.Manager,
 	townDirty: boolean, -- 発射後、まだ街をリセットしていない
+	newCatalog: boolean, -- Phase 9：このショットで図鑑に新しく登録したものがある（ショット終了時にプロフィールを送る）
 }
 local arenas: { [Player]: PlayerArena } = {}
 local usedSlots: { [number]: Player } = {}
+
+-- ============================================================
+-- Phase 9：プロフィール（自己ベスト・順位・コイン・図鑑）をクライアントへ送る
+-- ============================================================
+
+local function buildPublicProfile(player: Player, ranks: { [string]: Types.RankInfo }): Types.PublicProfile?
+	local profile = DataManager.get(player)
+	local pa = arenas[player]
+	if not profile or not pa then
+		return nil
+	end
+	local unlocked: { [string]: boolean } = {}
+	for _, stage in Config.Stages do
+		unlocked[stage.Id] = DataManager.isUnlocked(player, stage.Id)
+	end
+	return {
+		stageId = pa.ctx.stageId,
+		bestScores = table.clone(profile.BestScores),
+		ranks = ranks,
+		coins = profile.Coins,
+		unlocked = unlocked,
+		catalog = table.clone(profile.Catalog),
+		persistent = DataManager.isPersistent(player),
+	}
+end
+
+local lastRanks: { [Player]: { [string]: Types.RankInfo } } = {}
+
+-- 今わかっている順位で送り、順位を問い合わせ直してから（待つ）もう一度送る
+local function pushProfile(player: Player, refreshRanks: boolean?)
+	local r = remotes
+	if not r then
+		return
+	end
+	local first = buildPublicProfile(player, lastRanks[player] or {})
+	if first then
+		r.Profile:FireClient(player, first)
+	end
+	if not refreshRanks then
+		return
+	end
+	task.spawn(function()
+		local profile = DataManager.get(player)
+		if not profile then
+			return
+		end
+		local ranks: { [string]: Types.RankInfo } = {}
+		for _, stage in Config.Stages do
+			local info = RankingService.getRank(player, stage.Id, profile.BestScores[stage.Id] or 0)
+			if info then
+				ranks[stage.Id] = info
+			end
+		end
+		if not player.Parent or not arenas[player] then
+			return
+		end
+		lastRanks[player] = ranks
+		local updated = buildPublicProfile(player, ranks)
+		local rr = remotes
+		if updated and rr then
+			rr.Profile:FireClient(player, updated)
+		end
+	end)
+end
 
 -- Config から ScoreTracker の引数を作る（ScoreTracker は Config に依存しない純 Luau）
 local SCORE_PARAMS: ScoreTracker.Params = {
@@ -116,16 +183,35 @@ local function finishPlay(player: Player, session: PlayerSession, endedEarly: bo
 	local town = if pa then StageBuilder.getTown(pa.ctx) else nil
 	print(`[GameServer] result background town: {if town then #town:GetDescendants() else 0} instances`)
 	setState(player, session, "Finished")
+
+	-- Phase 9：ステージ別の自己ベスト・ランキング・コイン（値はすべてサーバーで確定したスコアから）
+	local stageId = if pa then pa.ctx.stageId else Config.DefaultStage
+	local improved, oldBest = DataManager.submitBest(player, stageId, session.bestTotal)
+	if improved then
+		RankingService.submit(player, stageId, session.bestTotal, oldBest)
+	end
+	local coins = math.floor(session.bestTotal / Config.Data.ScorePerCoin)
+	DataManager.addCoins(player, coins)
+	local profile = DataManager.get(player)
+
 	local result: Types.PlayResult = {
 		shots = session.shotResults,
 		bestShotIndex = session.bestShotIndex,
 		bestTotal = session.bestTotal,
 		endedEarly = endedEarly,
+		stageId = stageId,
+		stageBest = if profile then profile.BestScores[stageId] or 0 else session.bestTotal,
+		newRecord = improved,
+		coinsEarned = coins,
 	}
-	print(`[GameServer] play finished: best shot #{result.bestShotIndex} = {result.bestTotal} ({#result.shots} shots, endedEarly={endedEarly})`)
+	print(`[GameServer] play finished: best shot #{result.bestShotIndex} = {result.bestTotal} ({#result.shots} shots, endedEarly={endedEarly}) stage={stageId} record={result.stageBest} new={improved} coins+{coins}`)
 	local r = remotes
 	if r then
 		r.PlayResult:FireClient(player, result)
+	end
+	pushProfile(player, true)
+	if improved then
+		task.spawn(DataManager.save, player) -- 記録の更新はすぐ保存する
 	end
 end
 
@@ -169,6 +255,11 @@ local function endShot(player: Player, session: PlayerSession, reason: string)
 	if pa then
 		pa.dm.finalizeAll()
 		pa.dm.setScoreTracker(nil) -- これ以降の破壊は加点しない
+	end
+
+	if pa and pa.newCatalog then
+		pa.newCatalog = false
+		pushProfile(player) -- 図鑑に新しく登録したもの
 	end
 
 	local tracker = trackers[player]
@@ -343,6 +434,68 @@ local function onShockwave(player: Player)
 	end
 end
 
+-- Phase 9：ステージ切り替え。照準中（発射前・ショットの合間）・プレイ終了中・開始前だけ受け付ける。
+-- そのプレイヤーのアリーナと街を作り直し、新しいセッション（3発）を始める（ロード画面なし）
+local stageSelectAt: { [Player]: number } = {}
+local function onSelectStage(player: Player, stageId: unknown)
+	local session = sessions[player]
+	local pa = arenas[player]
+	if not session or not pa then
+		reject(player, "SelectStage", "no session")
+		return
+	end
+	if not passRateLimit(player, session, "SelectStage") then
+		return
+	end
+	local last = stageSelectAt[player]
+	if last and os.clock() - last < Config.StageSelectCooldown then
+		reject(player, "SelectStage", "cooldown")
+		return
+	end
+	if typeof(stageId) ~= "string" or not StageBuilder.isStage(stageId) then
+		reject(player, "SelectStage", `unknown stage {tostring(stageId)}`)
+		return
+	end
+	if session.state ~= "Idle" and session.state ~= "Aiming" and session.state ~= "Finished" then
+		reject(player, "SelectStage", `invalid state {session.state}`)
+		return
+	end
+	if stageId == pa.ctx.stageId then
+		reject(player, "SelectStage", "already selected")
+		return
+	end
+	if not DataManager.isUnlocked(player, stageId) and not DataManager.unlock(player, stageId) then
+		reject(player, "SelectStage", "locked (not enough coins)")
+		pushProfile(player)
+		return
+	end
+	stageSelectAt[player] = os.clock()
+
+	-- 弾・追跡情報を破棄してから、アリーナごと作り直す
+	BulletService.clear(player)
+	pa.dm.setScoreTracker(nil)
+	pa.dm.clear()
+	trackers[player] = nil
+	StageBuilder.switchStage(pa.ctx, stageId)
+	pa.townDirty = false
+	BulletService.registerArena(player, pa.ctx.origin, pa.ctx.walls, pa.ctx.bullets)
+	local spawn = pa.ctx.spawn
+	if spawn then
+		player.RespawnLocation = spawn
+	end
+	player:SetAttribute("StageId", stageId)
+	DataManager.setSelectedStage(player, stageId)
+
+	-- 新しいセッション：開始前ならそのまま（クライアントの Start を待つ）、それ以外は Idle を挟んで即 Aiming
+	resetPlay(session)
+	if session.state ~= "Idle" then
+		setState(player, session, "Idle")
+		setState(player, session, "Aiming")
+	end
+	print(`[GameServer] {player.Name} selected stage {stageId}`)
+	pushProfile(player, true)
+end
+
 -- 途中終了：Aiming かつ1発以上撃った後だけ受け付け、即 Finished
 local function onEndPlay(player: Player)
 	local session = sessions[player]
@@ -418,7 +571,7 @@ local function watchCharacter(player: Player)
 end
 
 -- 参加：スロット → 専用アリーナ → 破壊の管理 → 弾の登録 → 原点をクライアントへ（属性）→ キャラクター
-local function addArena(player: Player): boolean
+local function addArena(player: Player, stageId: string): boolean
 	if arenas[player] then
 		return true
 	end
@@ -430,7 +583,7 @@ local function addArena(player: Player): boolean
 	end
 	usedSlots[slot] = player
 	local origin = Vector3.new(slot * Config.ArenaSpacingX, 0, 0)
-	local ctx = StageBuilder.createArena(player, origin)
+	local ctx = StageBuilder.createArena(player, origin, stageId)
 	local r = remotes
 	assert(r, "GameServer.addArena called before init")
 	local dm = DestructionManager.new({
@@ -446,10 +599,22 @@ local function addArena(player: Player): boolean
 		getBullets = function(): Instance?
 			return ctx.bullets
 		end,
+		-- Phase 9：加点の対象になる破壊で、図鑑に登録する（ショット終了時にまとめて知らせる）
+		onScoredDestruction = function(part: BasePart)
+			local catalogId = part:GetAttribute("CatalogId")
+			if typeof(catalogId) == "string" and DataManager.collect(player, catalogId) then
+				print(`[GameServer] {player.Name} catalog +{catalogId}`)
+				local pa = arenas[player]
+				if pa then
+					pa.newCatalog = true
+				end
+			end
+		end,
 	})
-	arenas[player] = { slot = slot, ctx = ctx, dm = dm, townDirty = false }
+	arenas[player] = { slot = slot, ctx = ctx, dm = dm, townDirty = false, newCatalog = false }
 	BulletService.registerArena(player, origin, ctx.walls, ctx.bullets)
 
+	player:SetAttribute("StageId", stageId)
 	player:SetAttribute("ArenaName", ctx.folder.Name)
 	player:SetAttribute("ArenaOrigin", origin) -- クライアントは、これが入ってから照準・カメラを始める
 	local spawn = ctx.spawn
@@ -468,6 +633,9 @@ end
 local function removePlayer(player: Player)
 	sessions[player] = nil
 	trackers[player] = nil
+	lastRanks[player] = nil
+	stageSelectAt[player] = nil
+	task.spawn(DataManager.release, player) -- 保存（待つ）は後ろで行う
 	local pa = arenas[player]
 	arenas[player] = nil
 	BulletService.unregisterArena(player)
@@ -497,12 +665,27 @@ function GameServer.init(r: Remotes)
 	r.EndPlay.OnServerEvent:Connect(function(player: Player, ...: unknown)
 		onEndPlay(player)
 	end)
+	r.SelectStage.OnServerEvent:Connect(function(player: Player, stageId: unknown)
+		onSelectStage(player, stageId)
+	end)
 
 	RunService.Heartbeat:Connect(updateShots)
+	DataManager.init()
 
+	-- 参加：プロフィールの読み込み（待つ）→ 前回のステージで専用アリーナ → セッション → プロフィールを送る
 	local function onPlayerAdded(player: Player)
-		if addArena(player) then
+		local profile = DataManager.load(player)
+		if not player.Parent then
+			DataManager.release(player) -- 読み込み中に抜けた
+			return
+		end
+		local stageId = profile.SelectedStage
+		if not StageBuilder.isStage(stageId) or not DataManager.isUnlocked(player, stageId) then
+			stageId = Config.DefaultStage
+		end
+		if addArena(player, stageId) then
 			addPlayer(player)
+			pushProfile(player, true)
 		end
 	end
 	Players.PlayerAdded:Connect(onPlayerAdded)

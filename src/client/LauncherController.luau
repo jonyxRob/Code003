@@ -59,6 +59,29 @@ local arrowLabel: TextLabel? = nil
 local rootAttachment: Attachment? = nil
 local controls: any = nil
 
+-- Phase 9：ステージ2（城）の大砲（見た目だけ。ステージの Launcher が "Cannon" のときスリングショットの代わりに出す）
+local CANNON = C.Cannon
+type CannonParts = {
+	barrel: Part,
+	rings: { Part },
+	knob: Part,
+	cheeks: { Part },
+	wheels: { Part },
+	axle: Part,
+}
+local cannon: CannonParts? = nil
+
+-- 現在のステージの発射台が大砲か（サーバーがプレイヤーの属性 StageId で知らせる）
+local function isCannonStage(): boolean
+	local stageId = Players.LocalPlayer:GetAttribute("StageId")
+	for _, stage in Config.Stages do
+		if stage.Id == stageId then
+			return stage.Launcher == "Cannon"
+		end
+	end
+	return false
+end
+
 -- ============================================================
 -- 部品
 -- ============================================================
@@ -94,6 +117,26 @@ local function createModel()
 		table.insert(bands, newPart(`Band{i}`, Enum.PartType.Block, Vector3.one, C.BandColor, Enum.Material.Fabric, f))
 	end
 	pouch = newPart("Pouch", Enum.PartType.Block, Vector3.one, C.PouchColor, Enum.Material.Fabric, f)
+
+	-- 大砲：砲身（円柱）・補強の輪3本・砲尾の突起・台車の側板2枚・車輪2つ・車軸
+	local rings: { Part } = {}
+	for i = 1, 3 do
+		table.insert(rings, newPart(`CannonRing{i}`, Enum.PartType.Cylinder, Vector3.one, CANNON.RingColor, Enum.Material.Metal, f))
+	end
+	local cheeks: { Part } = {}
+	local wheels: { Part } = {}
+	for i = 1, 2 do
+		table.insert(cheeks, newPart(`CannonCheek{i}`, Enum.PartType.Block, CANNON.CheekSize, CANNON.WoodColor, Enum.Material.Wood, f))
+		table.insert(wheels, newPart(`CannonWheel{i}`, Enum.PartType.Cylinder, Vector3.new(CANNON.WheelWidth, CANNON.WheelDiameter, CANNON.WheelDiameter), CANNON.WoodColor, Enum.Material.Wood, f))
+	end
+	cannon = {
+		barrel = newPart("CannonBarrel", Enum.PartType.Cylinder, Vector3.new(CANNON.BarrelLength, CANNON.BarrelDiameter, CANNON.BarrelDiameter), CANNON.BronzeColor, Enum.Material.Metal, f),
+		rings = rings,
+		knob = newPart("CannonKnob", Enum.PartType.Ball, Vector3.one * CANNON.KnobDiameter, CANNON.BronzeColor, Enum.Material.Metal, f),
+		cheeks = cheeks,
+		wheels = wheels,
+		axle = newPart("CannonAxle", Enum.PartType.Cylinder, Vector3.one, CANNON.IronColor, Enum.Material.Metal, f),
+	}
 
 	-- 発射前の玉：発射位置に置く
 	local ball = newPart("BallPreview", Enum.PartType.Ball, Vector3.one * (Config.BulletRadius * 2 * Config.BulletVisualScale), Config.BulletVisualColor, Config.BulletVisualMaterial, f)
@@ -206,7 +249,95 @@ local function currentPose(): Pose
 	return { launch = o + launch, dir = dir, standPos = o + Vector3.new(math.clamp(stand.X, -limit, limit), Config.FloorTopY, math.max(stand.Z, minZ)) }
 end
 
+-- スリングショット・大砲の部品の表示を切り替える（隠すほうは透明にするだけ）
+local function setVisible(parts: { Part }, visible: boolean)
+	for _, part in parts do
+		part.Transparency = if visible then 0 else 1
+	end
+end
+
+local function slingshotParts(): { Part }
+	local list: { Part } = {}
+	for _, group in { prongs, caps, bands } do
+		for _, part in group do
+			table.insert(list, part)
+		end
+	end
+	local b, p = base, pouch
+	if b then
+		table.insert(list, b)
+	end
+	if p then
+		table.insert(list, p)
+	end
+	return list
+end
+
+local function cannonPartList(c: CannonParts): { Part }
+	local list: { Part } = { c.barrel, c.knob, c.axle }
+	for _, group in { c.rings, c.cheeks, c.wheels } do
+		for _, part in group do
+			table.insert(list, part)
+		end
+	end
+	return list
+end
+
+-- 大砲：砲身の軸は発射方向。玉（発射位置）は砲口から前半分をのぞかせる
+local function placeCannon(c: CannonParts, pose: Pose)
+	local dir = pose.dir
+	local launch = pose.launch
+	local right = dir:Cross(Vector3.yAxis).Unit
+	local floorY = Config.FloorTopY
+	-- 砲身の向き：円柱の軸（X）を発射方向へ
+	local axis = CFrame.lookAt(launch, launch + dir) * CFrame.Angles(0, math.rad(90), 0)
+	local mouth = CANNON.MouthAhead
+	local len = CANNON.BarrelLength
+	local center = launch + dir * (mouth - len / 2)
+	c.barrel.CFrame = axis - launch + center
+	local ringDia = CANNON.BarrelDiameter + CANNON.RingExtra
+	for i, t in { 0, 0.5, 1 } do
+		local ring = c.rings[i]
+		if ring then
+			ring.Size = Vector3.new(CANNON.RingWidth, ringDia, ringDia)
+			ring.CFrame = axis - launch + (launch + dir * (mouth - CANNON.RingWidth / 2 - t * (len - CANNON.RingWidth)))
+		end
+	end
+	c.knob.CFrame = CFrame.new(launch + dir * (mouth - len - CANNON.KnobDiameter * 0.3))
+	-- 台車：砲身の両脇の側板と車輪（車輪の軸は横向き）
+	local halfSpan = CANNON.BarrelDiameter / 2 + CANNON.CheekSize.X / 2
+	local mid = Vector3.new(center.X, floorY, center.Z)
+	for i = 1, 2 do
+		local side = if i == 1 then -1 else 1
+		local cheek = c.cheeks[i]
+		if cheek then
+			local p = mid + right * (side * halfSpan) + Vector3.new(0, CANNON.CheekSize.Y / 2, 0)
+			cheek.CFrame = CFrame.lookAt(p, p + dir)
+		end
+		local wheel = c.wheels[i]
+		if wheel then
+			local p = mid + right * (side * (halfSpan + CANNON.CheekSize.X / 2 + CANNON.WheelWidth / 2)) + Vector3.new(0, CANNON.WheelDiameter / 2, 0)
+			wheel.CFrame = CFrame.lookAt(p, p + right) * CFrame.Angles(0, math.rad(90), 0)
+		end
+	end
+	local axleLength = 2 * (halfSpan + CANNON.CheekSize.X / 2 + CANNON.WheelWidth)
+	c.axle.Size = Vector3.new(axleLength, 1, 1)
+	local ap = mid + Vector3.new(0, CANNON.WheelDiameter / 2, 0)
+	c.axle.CFrame = CFrame.lookAt(ap, ap + right) * CFrame.Angles(0, math.rad(90), 0)
+end
+
 local function placeModel(pose: Pose)
+	-- Phase 9：城のステージは大砲（スリングショットは隠す）
+	local c = cannon
+	if c then
+		local useCannon = isCannonStage()
+		setVisible(slingshotParts(), not useCannon)
+		setVisible(cannonPartList(c), useCannon)
+		if useCannon then
+			placeCannon(c, pose)
+		end
+	end
+
 	local dir = pose.dir
 	local launch = pose.launch
 	local radius = ballRadius()
@@ -534,6 +665,9 @@ end
 -- 発射の演出の位置（支柱の間）と向き
 function LauncherController.getMuzzle(): (Vector3, Vector3)
 	local pose = currentPose()
+	if isCannonStage() then
+		return pose.launch + pose.dir * CANNON.MouthAhead, pose.dir -- 大砲は砲口
+	end
 	return pose.launch + pose.dir * C.ForkAhead, pose.dir
 end
 

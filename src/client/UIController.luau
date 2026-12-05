@@ -25,6 +25,7 @@ local Types = require(Shared:WaitForChild("Types"))
 
 local Locale = require(script.Parent.Locale)
 local SoundController = require(script.Parent.SoundController)
+local StageUI = require(script.Parent.StageUI)
 
 export type Callbacks = {
 	onSet: () -> (), -- 発射台をセットする
@@ -33,6 +34,7 @@ export type Callbacks = {
 	onEndPlay: () -> (),
 	onCancelSet: () -> (), -- 発射台のセットをやめる（✋）
 	onRetry: () -> (),
+	onSelectStage: (stageId: string) -> (), -- Phase 9：ステージを切り替える
 }
 
 local UIController = {}
@@ -62,6 +64,8 @@ local shotsLabel: TextLabel? = nil
 local shotPanel: Frame? = nil
 local finalPanel: Frame? = nil
 local finalClosed = false -- 最終結果パネルを閉じた（右下の 🔁 で次のプレイを始めるまで）
+local finalRankLabel: TextLabel? = nil -- Phase 9：最終結果の順位の値（プロフィールが届いたら書き換える）
+local finalRankStage = ""
 
 local mainButtonScale: UIScale? = nil
 local comboLabel: TextLabel? = nil
@@ -152,7 +156,7 @@ local function newPanel(name: string, height: number, parent: Instance): Frame
 end
 
 -- パネル内の1行：左にアイコン、右に値
-local function newRow(panel: Frame, order: number, icon: string, value: string, valueColor: Color3)
+local function newRow(panel: Frame, order: number, icon: string, value: string, valueColor: Color3): TextLabel
 	-- icon は「アイコン＋短い説明」（例：💥 破壊）
 	local row = Instance.new("Frame")
 	row.Name = `Row{order}`
@@ -171,6 +175,7 @@ local function newRow(panel: Frame, order: number, icon: string, value: string, 
 	valueLabel.TextSize = UI.ResultPanel.ValueTextSize
 	valueLabel.FontFace = Font.new("rbxasset://fonts/families/RobotoMono.json", Enum.FontWeight.Bold)
 	row.Parent = panel
+	return valueLabel
 end
 
 local function clearRows(panel: Frame)
@@ -712,6 +717,8 @@ function applyLayout()
 			end
 		end
 	end
+	-- Phase 9：左上のステージ・図鑑のボタンと、そのパネル
+	StageUI.applyLayout(view, panelScale, buttonScale)
 	refresh()
 end
 
@@ -966,6 +973,9 @@ function UIController.init(callbacks: Callbacks): ScreenGui
 	finalPanel = newPanel("FinalResultPanel", UI.ResultPanel.FinalHeight, gui)
 	onRetry = callbacks.onRetry
 
+	-- Phase 9：ステージ選択と図鑑（左上）
+	StageUI.init(gui, { onSelectStage = callbacks.onSelectStage })
+
 	gui.Parent = playerGui
 	screenGui = gui
 	-- 画面の大きさ・向きに合わせた配置。照準のボタン（AimController が後から gui に置く）も届いたら合わせる
@@ -1000,6 +1010,7 @@ function UIController.setState(state: Types.SessionState)
 		comboMultiplier = 1
 	end
 	currentState = state
+	StageUI.setState(state)
 	refresh()
 end
 
@@ -1062,6 +1073,20 @@ function UIController.showPlayResult(result: Types.PlayResult)
 		end
 	end
 
+	-- Phase 9：このステージの自己ベスト（保存される記録）と順位（順位はプロフィールが届いたら更新する）
+	local stageId = result.stageId
+	if typeof(stageId) == "string" then
+		local isNew = result.newRecord == true
+		local recordIcon = `{StageUI.stageIcon(stageId)} {LABELS.NewBest}{if isNew then ` {Locale.get("RowNewBest")}` else ""}`
+		newRow(panel, 90, recordIcon, formatNumber(num(result.stageBest)), if isNew then COLORS.Plus else COLORS.Best)
+		local p = StageUI.getProfile()
+		local info = if p and p.stageId == stageId then p.ranks[stageId] else nil
+		finalRankStage = stageId
+		finalRankLabel = newRow(panel, 91, UI.StageSelect.RankIcon, StageUI.rankText(info), COLORS.Text)
+	else
+		finalRankLabel = nil
+	end
+
 	-- もう一度（中央の結果パネル）。右下のメインボタンは「終了」（結果を閉じてフィールドへ）
 	local retry = Instance.new("TextButton")
 	retry.Name = "RetryButton"
@@ -1079,6 +1104,15 @@ function UIController.showPlayResult(result: Types.PlayResult)
 
 	finalClosed = false
 	refresh()
+end
+
+-- Phase 9：サーバーから届いたプロフィール（ステージ選択・図鑑・最終結果の順位の表示）
+function UIController.setProfile(profile: Types.PublicProfile)
+	StageUI.setProfile(profile)
+	local label = finalRankLabel
+	if label and label.Parent and finalRankStage == profile.stageId then
+		label.Text = StageUI.rankText(profile.ranks[profile.stageId])
+	end
 end
 
 -- 即リトライ（プレイ終了中だけ）

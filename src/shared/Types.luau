@@ -28,6 +28,29 @@ export type PlayResult = {
 	bestShotIndex: number, -- 0 なら1発も撃っていない
 	bestTotal: number,
 	endedEarly: boolean, -- 途中終了したか
+	-- Phase 9：ステージ別の自己ベスト（保存される記録）
+	stageId: string?,
+	stageBest: number?, -- このプレイを反映した後の自己ベスト
+	newRecord: boolean?, -- このプレイで自己ベストを更新した
+	coinsEarned: number?,
+}
+
+-- Phase 9：ランキング（ステージ別）。position は上位 TopCount 人に入っているときだけ
+export type RankInfo = {
+	position: number?,
+	total: number, -- 参加者数（スコア帯の人数の合計）
+	topPercent: number, -- 1〜100
+}
+
+-- Phase 9：クライアントへ送るプロフィール（表示用。値はすべてサーバーのもの）
+export type PublicProfile = {
+	stageId: string, -- 現在のステージ
+	bestScores: { [string]: number },
+	ranks: { [string]: RankInfo },
+	coins: number,
+	unlocked: { [string]: boolean },
+	catalog: { [string]: boolean },
+	persistent: boolean, -- 保存できる状態か（DataStore の読み込みに失敗したら false）
 }
 
 -- サーバーが持つプレイヤーごとのセッション
@@ -89,6 +112,8 @@ export type Remotes = {
 	ShotResult: RemoteEvent,
 	PlayResult: RemoteEvent,
 	ScorePopup: RemoteEvent,
+	SelectStage: RemoteEvent,
+	Profile: RemoteEvent,
 }
 
 return {}
