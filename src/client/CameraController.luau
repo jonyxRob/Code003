@@ -1,6 +1,7 @@
 --!strict
 -- カメラ（段階5）
--- ①照準中：斜め見下ろしに固定
+-- ⓪フィールド（発射台をセットする前・プレイ終了後）：キャラクターの後ろ上空（低め）。街が画面の上側、キャラクターが下側
+-- ①照準中（発射台をセットした後）：発射台の斜め後ろ（低め）。発射台とキャラクターが下側、街が上側
 -- ②発射後：弾の斜め後ろ上空へ、Smooth で補間しながら追従
 -- ③弾が街エリア（Z < TownFrontZ）に入ったら、少し後ろ上空へ引く（パノラマ。注視点は弾と街の中央の間）
 -- ④弾が消えたら（または Settling・ShotResult になったら）、街全体を映す固定視点（全体表示）
@@ -15,16 +16,33 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config"))
 local Types = require(Shared:WaitForChild("Types"))
 
-type Mode = "Aim" | "Follow" | "Panorama" | "Overview"
+type Mode = "Ground" | "Follow" | "Panorama" | "Overview" -- Ground：フィールドか照準（発射台をセットしたか）
+
+export type Options = {
+	getBullet: () -> Vector3?, -- 追従する弾の位置（クライアントが描いている弾。なければ nil）
+	getCharacter: () -> Vector3?, -- キャラクターの位置（なければ nil）
+	getAim: () -> (number, number), -- 発射位置 X と角度
+	isLauncherReady: () -> boolean, -- 発射台をセットしたか
+}
 
 local CameraController = {}
 
 local BIND_NAME = "DSA_Camera"
 
-local mode: Mode = "Aim"
+local mode: Mode = "Ground"
 local getBulletPosition: () -> Vector3? = function()
 	return nil
 end
+local getCharacter: () -> Vector3? = function()
+	return nil
+end
+local getAim: () -> (number, number) = function()
+	return 0, 0
+end
+local isLauncherReady: () -> boolean = function()
+	return false
+end
+local lastCharacter = Vector3.new(0, Config.FloorTopY, Config.LaunchLineZ + Config.Field.SpawnZ)
 local focus = Vector3.new(0, Config.BulletFlightY, Config.LaunchLineZ) -- 追従の注視点（最後に見えた弾の位置）
 local seenBullet = false -- このショットで弾が一度でも見えたか（見えた後に消えたら全体表示へ）
 local current: CFrame = CFrame.identity
@@ -37,22 +55,37 @@ local random = Random.new()
 local TOWN_CENTER = Vector3.new(0, Config.FloorTopY, (Config.TownFrontZ + Config.BackWallZ) / 2)
 
 local function aimCFrame(): CFrame
-	local eye = Vector3.new(0, Config.FloorTopY + Config.Camera.AimHeight, Config.LaunchLineZ + Config.Camera.AimBack)
-	return CFrame.lookAt(eye, TOWN_CENTER)
+	local c = Config.Camera
+	local x = getAim()
+	local eye = Vector3.new(x * c.AimFollowX, Config.FloorTopY + c.AimHeight, Config.LaunchLineZ + c.AimBack)
+	return CFrame.lookAt(eye, Vector3.new(x * c.AimFollowX * 0.5, Config.FloorTopY, c.AimLookZ))
+end
+
+-- フィールド：キャラクターの後ろ上空。注視点は街の手前に固定して、街が画面の上側に入るようにする
+local function fieldCFrame(): CFrame
+	local c = Config.Camera
+	local pos = getCharacter()
+	if pos then
+		lastCharacter = pos
+	end
+	local p = lastCharacter
+	local eye = Vector3.new(p.X * c.FieldFollowX, Config.FloorTopY + c.FieldHeight, p.Z + c.FieldBack)
+	return CFrame.lookAt(eye, Vector3.new(p.X * c.FieldFollowX * 0.5, Config.FloorTopY, c.FieldLookZ))
 end
 
 -- 弾の斜め後ろ上空（後ろ＝+Z。反射で左右が入れ替わっても画面の向きが回らないよう、奥行き方向を固定する）
 local function followCFrame(target: Vector3): CFrame
 	local c = Config.Camera
 	local eye = Vector3.new(target.X, Config.FloorTopY + c.FollowHeight, target.Z + c.FollowBack)
-	local lookAt = target + Vector3.new(0, 0, -c.FollowLookAhead)
+	local lookAt = target + Vector3.new(0, c.FollowLookUp, -c.FollowLookAhead)
 	return CFrame.lookAt(eye, lookAt)
 end
 
 local function panoramaCFrame(target: Vector3): CFrame
 	local c = Config.Camera
 	local eye = Vector3.new(target.X * c.PanoramaFollowX, Config.FloorTopY + c.PanoramaHeight, target.Z + c.PanoramaBack)
-	local lookAt = target:Lerp(TOWN_CENTER, c.PanoramaLookAtTown)
+	-- 低い位置から、床より上（ビルの中ほど）を見る：高いビル群を見上げる構図
+	local lookAt = target:Lerp(TOWN_CENTER, c.PanoramaLookAtTown) + Vector3.new(0, c.PanoramaLookUp, 0)
 	return CFrame.lookAt(eye, lookAt)
 end
 
@@ -70,8 +103,8 @@ local function onRender(dt: number)
 	end
 
 	local target: CFrame
-	if mode == "Aim" then
-		target = aimCFrame()
+	if mode == "Ground" then
+		target = if isLauncherReady() then aimCFrame() else fieldCFrame()
 	elseif mode == "Overview" then
 		target = overviewCFrame()
 	else
@@ -125,17 +158,19 @@ local function onRender(dt: number)
 	camera.FieldOfView = fov
 end
 
--- getBullet：追従する弾の位置（クライアントが描いている弾。なければ nil）
-function CameraController.init(getBullet: () -> Vector3?)
-	getBulletPosition = getBullet
-	current = aimCFrame()
+function CameraController.init(options: Options)
+	getBulletPosition = options.getBullet
+	getCharacter = options.getCharacter
+	getAim = options.getAim
+	isLauncherReady = options.isLauncherReady
+	current = fieldCFrame()
 	RunService:BindToRenderStep(BIND_NAME, Enum.RenderPriority.Camera.Value + 1, onRender)
 end
 
 function CameraController.setState(state: Types.SessionState)
 	if state == "Idle" or state == "Aiming" or state == "Finished" then
-		mode = "Aim"
-	elseif state == "InFlight" and mode == "Aim" then
+		mode = "Ground"
+	elseif state == "InFlight" and mode == "Ground" then
 		mode = "Follow"
 		seenBullet = false
 		focus = Vector3.new(0, Config.BulletFlightY, Config.LaunchLineZ)

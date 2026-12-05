@@ -7,25 +7,31 @@
 -- ・プレイ終了後のベストショット結果と即リトライ
 -- ・（ブラッシュアップ v2）衝撃波が使える間のボタンの拡大縮小・明滅、コンボ（🔗 ×1.5）と爆発の点数（💥 +3,000）のポップアップ
 -- ・（演出ブラッシュアップ）ショット中の特大リアルタイムスコア（高速カウントアップ・弾む・コンボで色が変わる）
--- 表示する値はサーバーから届いたものだけ（スコアの計算はしない）。ラベル・色・配置は Config.UI に集約
+-- ・（キャラクター＋発射台）照準前は同じボタンがセットボタンになる。画面中央上部のコメント（日本語／英語）で、いま何をするかを伝える
+-- ・ボタンの下と結果の内訳に、短い説明（日本語／英語）を付ける
+-- 表示する値はサーバーから届いたものだけ（スコアの計算はしない）。ラベル・色・配置・文章は Config.UI に集約
 
 local Debris = game:GetService("Debris")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config"))
 local Types = require(Shared:WaitForChild("Types"))
 
+local Locale = require(script.Parent.Locale)
 local SoundController = require(script.Parent.SoundController)
 
 export type Callbacks = {
+	onSet: () -> (), -- 発射台をセットする
 	onFire: () -> (),
 	onShockwave: () -> (),
 	onEndPlay: () -> (),
+	onCancelSet: () -> (), -- 発射台のセットをやめる（✋）
 	onRetry: () -> (),
 }
 
@@ -36,13 +42,35 @@ local COLORS = UI.Colors
 local LABELS = UI.Labels
 
 local mainButton: TextButton? = nil
+local mainCaption: TextLabel? = nil
 local endPlayButton: TextButton? = nil
+local cancelSetButton: TextButton? = nil
+
+-- 画面中央上部のコメント
+local bannerFrame: Frame? = nil
+local bannerLabel: TextLabel? = nil
+local bannerSub: TextLabel? = nil
+local bannerScale: UIScale? = nil
+local bannerKey = ""
+
+-- 発射台（LauncherController から）
+local launcherReady = false
+local launcherNear = false
+local inFlightSince = 0
+local lastShotBest = false -- 直前のショットが自己ベスト更新（2発目以降）か
 local shotsLabel: TextLabel? = nil
 local shotPanel: Frame? = nil
 local finalPanel: Frame? = nil
+local finalClosed = false -- 最終結果パネルを閉じた（右下の 🔁 で次のプレイを始めるまで）
 
 local mainButtonScale: UIScale? = nil
 local comboLabel: TextLabel? = nil
+
+-- スコアの上げ方パネル
+local guidePanel: Frame? = nil
+local guideBody: Frame? = nil
+local guideTitle: TextButton? = nil
+local guideOpen: boolean? = nil -- nil：自動（1発目の前だけ開く）。見出しを押すと開閉を固定する
 local comboScale: UIScale? = nil
 local comboShownAt = 0
 local comboMultiplier = 1 -- 表示中のコンボ倍率（コンボ表示が消えたら 1）
@@ -114,17 +142,18 @@ end
 
 -- パネル内の1行：左にアイコン、右に値
 local function newRow(panel: Frame, order: number, icon: string, value: string, valueColor: Color3)
+	-- icon は「アイコン＋短い説明」（例：💥 破壊）
 	local row = Instance.new("Frame")
 	row.Name = `Row{order}`
 	row.LayoutOrder = order
 	row.BackgroundTransparency = 1
 	row.Size = UDim2.new(1, 0, 0, UI.ResultPanel.RowHeight)
 	local iconLabel = newLabel("Icon", icon, COLORS.SubText, row)
-	iconLabel.Size = UDim2.new(0.3, 0, 1, 0)
+	iconLabel.Size = UDim2.new(0.5, 0, 1, 0)
 	iconLabel.TextXAlignment = Enum.TextXAlignment.Left
 	local valueLabel = newLabel("Value", value, valueColor, row)
-	valueLabel.Size = UDim2.new(0.7, 0, 1, 0)
-	valueLabel.Position = UDim2.new(0.3, 0, 0, 0)
+	valueLabel.Size = UDim2.new(0.5, 0, 1, 0)
+	valueLabel.Position = UDim2.new(0.5, 0, 0, 0)
 	valueLabel.TextXAlignment = Enum.TextXAlignment.Right
 	-- 数字は等幅フォント・固定サイズ（TextScaled だと行ごとに文字の大きさが変わり、「1」の多い数が小さく見える）
 	valueLabel.TextScaled = false
@@ -139,6 +168,25 @@ local function clearRows(panel: Frame)
 			child:Destroy()
 		end
 	end
+end
+
+-- 「1発目」／「Shot 1」
+local function shotLabel(index: number): string
+	return if Locale.language() == "ja" then `{index}{Locale.get("RowShot")}` else `{Locale.get("RowShot")} {index}`
+end
+
+-- ボタンの下の短い説明
+local function newCaption(button: GuiObject): TextLabel
+	local spec = UI.ButtonCaption
+	local caption = newLabel("Caption", "", spec.Color, button)
+	caption.TextScaled = false
+	caption.TextSize = spec.TextSize
+	caption.Font = Enum.Font.GothamBlack
+	caption.TextStrokeTransparency = 0.2
+	caption.AnchorPoint = Vector2.new(0.5, 0)
+	caption.Position = UDim2.new(0.5, 0, 1, 2)
+	caption.Size = UDim2.new(1.6, 0, 0, spec.Height)
+	return caption
 end
 
 -- 3桁ごとにカンマを入れる（例：83027 → 83,027）
@@ -164,13 +212,29 @@ end
 local function refresh()
 	local isShockwave = currentState == "InFlight" or currentState == "Settling"
 
-	-- 発射／衝撃波ボタン（プレイ終了中は結果パネルのリトライを使うので隠す）
+	-- 右下のメインボタン：発射台へ（自動で歩く）／セット／発射／衝撃波／もう一度（プレイ終了中）
 	local button = mainButton
 	if button then
-		local spec = if isShockwave then UI.ShockwaveButton else UI.FireButton
-		local enabled = if isShockwave then currentState == "InFlight" and not shockwaveUsed else currentState == "Aiming"
-		button.Visible = currentState ~= "Finished"
-		button.Text = spec.Text
+		local isFinished = currentState == "Finished"
+		local isSet = not isFinished and not isShockwave and not launcherReady
+		local spec = if isFinished then (if finalClosed then UI.RetryMainButton else UI.FinishMainButton)
+			elseif isShockwave then UI.ShockwaveButton
+			elseif isSet then UI.SetButton
+			else UI.FireButton
+		local enabled = if isFinished then true
+			elseif isShockwave then currentState == "InFlight" and not shockwaveUsed
+			else currentState == "Aiming"
+		button.Visible = true
+		local captionKey = if isFinished then (if finalClosed then "BtnRetry" else "BtnClose")
+			elseif isShockwave then "BtnShockwave"
+			elseif isSet then (if launcherNear then "BtnSet" else "BtnGo")
+			else "BtnFire"
+		local caption = mainCaption
+		if caption then
+			caption.Text = Locale.get(captionKey)
+			caption.TextTransparency = if enabled then 0 else 0.4
+		end
+		button.Text = if isSet and not launcherNear then UI.SetButton.WalkText else spec.Text
 		button.BackgroundColor3 = spec.Color
 		button.TextColor3 = spec.TextColor
 		button.Active = enabled
@@ -185,12 +249,31 @@ local function refresh()
 		endButton.Visible = currentState == "Aiming" and shotsFired >= 1 and shotsFired < Config.MaxShots
 	end
 
-	-- 残り弾数
+	-- セットをやめる（✋）：セットしている照準中だけ
+	local cancelButton = cancelSetButton
+	if cancelButton then
+		cancelButton.Visible = currentState == "Aiming" and launcherReady
+	end
+
+	-- 何回目のショットか（照準中は次に撃つ回、発射後〜結果は撃った回）
 	local label = shotsLabel
 	if label then
-		local left = math.max(0, Config.MaxShots - shotsFired)
-		label.Text = string.rep(LABELS.ShotFull, left) .. string.rep(LABELS.ShotEmpty, Config.MaxShots - left)
+		local inShot = currentState == "InFlight" or currentState == "Settling" or currentState == "ShotResult"
+		local n = if inShot then math.max(1, shotsFired) else math.min(shotsFired + 1, Config.MaxShots)
+		label.Text = (Locale.get("ShotCount"):gsub("{n}", tostring(n)))
 		label.Visible = currentState ~= "Idle" and currentState ~= "Finished"
+	end
+
+	-- スコアの上げ方：照準前・照準中だけ。1発目の前は開き、その後は見出しだけ（押すと開く）
+	local gp = guidePanel
+	local body = guideBody
+	local title = guideTitle
+	if gp and body and title then
+		gp.Visible = currentState == "Aiming" or currentState == "Idle"
+		-- 自動では1発目の前、セットするまで開く（セット後は左下の照準ボタンと重なるので閉じる）
+		local open = if guideOpen ~= nil then guideOpen else (shotsFired == 0 and not launcherReady)
+		body.Visible = open
+		title.Text = `❓ {Locale.get("GuideTitle")} {if open then "▲" else "▼"}`
 	end
 
 	-- パネルは対応する状態のあいだだけ
@@ -198,14 +281,76 @@ local function refresh()
 	if sp and currentState ~= "ShotResult" then
 		sp.Visible = false
 	end
+	-- 最終結果：結果（PlayResult）と状態（Finished）のどちらが先に届いても表示する
 	local fp = finalPanel
-	if fp and currentState ~= "Finished" then
-		fp.Visible = false
+	if fp then
+		fp.Visible = currentState == "Finished" and not finalClosed and fp:FindFirstChild("RetryButton") ~= nil
 	end
+end
+
+-- 画面中央上部のコメント：いまの状態から、出す文章（キー）・色・ヒントを決める
+local function bannerFor(): (string?, Color3, string?)
+	local colors = UI.Banner.Colors
+	local touch = UserInputService.TouchEnabled
+	if currentState == "Aiming" or currentState == "Idle" then
+		if not launcherReady then
+			if launcherNear then
+				return "SetLauncher", colors.Action, if touch then "HintSetTouch" else "HintSetPC"
+			end
+			return "GoToLauncher", colors.Action, if touch then "HintMoveTouch" else "HintMovePC"
+		end
+		return "AimFire", colors.Action, if touch then "HintAimTouch" else "HintAimPC"
+	elseif currentState == "InFlight" then
+		if os.clock() - inFlightSince < UI.Banner.DestroyTime then
+			return "Destroy", colors.Destroy, nil
+		elseif not shockwaveUsed then
+			return if touch then "ShockwaveTap" else "ShockwaveClick", colors.Shockwave, nil
+		end
+		return nil, colors.Info, nil -- 衝撃波を使った後は、上部のスコア枠と3Dの加点ポップアップだけを見せる
+	elseif currentState == "Settling" then
+		return nil, colors.Info, nil
+	elseif currentState == "ShotResult" then
+		return if lastShotBest then "NewBest" else "NiceShot", if lastShotBest then colors.Best else colors.Info, nil
+	elseif currentState == "Finished" then
+		if finalClosed then
+			return nil, colors.Info, nil -- 結果を閉じた後は、右下の 🔁 とその説明だけ
+		end
+		return "FinalResult", colors.Best, "HintRetry"
+	end
+	return nil, colors.Info, nil
+end
+
+local function updateBanner()
+	local frame = bannerFrame
+	local label = bannerLabel
+	local sub = bannerSub
+	local scale = bannerScale
+	if not frame or not label or not sub or not scale then
+		return
+	end
+	local key, color, hint = bannerFor()
+	if not key then
+		frame.Visible = false
+		bannerKey = ""
+		return
+	end
+	frame.Visible = true
+	frame.Position = if currentState == "InFlight" or currentState == "Settling" then UI.Banner.FlightPosition else UI.Banner.Position
+	if key ~= bannerKey then
+		bannerKey = key
+		label.Text = Locale.get(key)
+		-- 変わったときに弾ませる
+		scale.Scale = UI.Banner.BounceScale
+		TweenService:Create(scale, TweenInfo.new(UI.Banner.BounceTime, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
+	end
+	label.TextColor3 = color
+	sub.Text = if hint then Locale.get(hint) else ""
+	sub.Visible = hint ~= nil
 end
 
 -- 毎フレーム：衝撃波が使える間はボタンを拡大縮小・明滅させる。コンボ表示は一定時間更新がなければ消す
 local function onRenderStep(dt: number)
+	updateBanner()
 	local button = mainButton
 	local scale = mainButtonScale
 	if button and scale then
@@ -238,7 +383,7 @@ local function onRenderStep(dt: number)
 		elseif liveShown > liveTarget then
 			liveShown = liveTarget
 		end
-		live.Text = formatNumber(liveShown)
+		live.Text = `<font size="{UI.LiveScore.CaptionTextSize}">{Locale.get("LiveScoreCaption")} </font>{formatNumber(liveShown)}`
 		local tier = UI.LiveScore.Tiers[1]
 		for _, t in UI.LiveScore.Tiers do
 			if comboMultiplier >= t.MinCombo - 1e-6 then
@@ -249,6 +394,88 @@ local function onRenderStep(dt: number)
 		stroke.Thickness = tier.Glow
 		stroke.Enabled = tier.Glow > 0
 	end
+end
+
+-- スコアの上げ方パネル：見出し（押すと開閉）＋アイコンと短い説明の行
+local function createScoreGuide(gui: ScreenGui)
+	local spec = UI.ScoreGuide
+	local panel = Instance.new("Frame")
+	panel.Name = "ScoreGuide"
+	panel.Position = spec.Position
+	panel.Size = UDim2.new(0, spec.Width, 0, 0)
+	panel.AutomaticSize = Enum.AutomaticSize.Y
+	panel.BackgroundColor3 = COLORS.Panel
+	panel.BackgroundTransparency = 0.35
+	panel.Visible = false
+	addCorner(panel, UDim.new(0, 12))
+	local padding = Instance.new("UIPadding")
+	padding.PaddingTop = UDim.new(0, 6)
+	padding.PaddingBottom = UDim.new(0, 6)
+	padding.PaddingLeft = UDim.new(0, 8)
+	padding.PaddingRight = UDim.new(0, 8)
+	padding.Parent = panel
+	local layout = Instance.new("UIListLayout")
+	layout.SortOrder = Enum.SortOrder.LayoutOrder
+	layout.Parent = panel
+
+	local title = Instance.new("TextButton")
+	title.Name = "Title"
+	title.LayoutOrder = 0
+	title.BackgroundTransparency = 1
+	title.Size = UDim2.new(1, 0, 0, spec.TitleHeight)
+	title.Font = Enum.Font.GothamBlack
+	title.TextSize = spec.TitleTextSize
+	title.TextColor3 = COLORS.Best
+	title.TextXAlignment = Enum.TextXAlignment.Left
+	title.Activated:Connect(function()
+		local body = guideBody
+		guideOpen = not (body and body.Visible)
+		refresh()
+	end)
+	title.Parent = panel
+
+	local body = Instance.new("Frame")
+	body.Name = "Body"
+	body.LayoutOrder = 1
+	body.BackgroundTransparency = 1
+	body.Size = UDim2.new(1, 0, 0, 0)
+	body.AutomaticSize = Enum.AutomaticSize.Y
+	local bodyLayout = Instance.new("UIListLayout")
+	bodyLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	bodyLayout.Parent = body
+	for i, row in spec.Rows do
+		local text = Locale.get(row.Key)
+		text = text:gsub("{golden}", formatNumber(Config.GoldenBonus))
+		text = text:gsub("{comboMax}", string.format("%.1f", Config.ComboMax))
+		local label = newLabel(`Row{i}`, `{row.Icon} {text}`, COLORS.Text, body)
+		label.LayoutOrder = i
+		label.TextScaled = false
+		label.TextSize = spec.TextSize
+		label.Font = Enum.Font.GothamBold
+		label.TextXAlignment = Enum.TextXAlignment.Left
+		label.TextWrapped = true
+		label.Size = UDim2.new(1, 0, 0, spec.RowHeight)
+		label.AutomaticSize = Enum.AutomaticSize.Y
+	end
+	body.Parent = panel
+	panel.Parent = gui
+
+	-- スマホ縦では画面幅の割合で狭める
+	local function fit()
+		local camera = Workspace.CurrentCamera
+		if camera then
+			local width = math.min(spec.Width, camera.ViewportSize.X * spec.MaxWidthScale)
+			panel.Size = UDim2.new(0, width, 0, 0)
+		end
+	end
+	fit()
+	local camera = Workspace.CurrentCamera
+	if camera then
+		camera:GetPropertyChangedSignal("ViewportSize"):Connect(fit)
+	end
+	guidePanel = panel
+	guideBody = body
+	guideTitle = title
 end
 
 -- 弾むアニメーション：大きく出してから元の大きさへ戻す
@@ -269,7 +496,7 @@ function UIController.showCombo(multiplier: number)
 	if not label or not scale then
 		return
 	end
-	label.Text = `{UI.Popup.ComboIcon} ×{string.format("%.1f", multiplier)}`
+	label.Text = `{UI.Popup.ComboIcon} {Locale.get("ComboWord")} ×{string.format("%.1f", multiplier)}`
 	label.Visible = true
 	comboShownAt = os.clock()
 	comboMultiplier = multiplier
@@ -289,8 +516,10 @@ function UIController.setLiveTotal(total: number)
 	liveTarget = total
 end
 
--- 爆発の点数ポップアップ（爆発地点）：💥 +3,000。弾んで出て、上へ浮かびながら消える
-function UIController.showPointsPopup(position: Vector3, points: number)
+-- 加点ポップアップ（3D空間。壊した・爆発した場所の真上）：💥 爆発 +3,000 ／ 🔨 破壊 +500 ／ ⭐ ターゲット +20,000。
+-- 画面上部のスコア枠とは重ならない。弾んで出て、上へ浮かびながら消える
+export type PopupKind = "Explosion" | "Destroy" | "Target"
+function UIController.showPointsPopup(position: Vector3, points: number, kind: PopupKind)
 	local folder = popupFolder
 	if not folder then
 		return
@@ -308,13 +537,19 @@ function UIController.showPointsPopup(position: Vector3, points: number)
 	anchor.Parent = folder
 
 	local billboard = Instance.new("BillboardGui")
-	billboard.Size = spec.PointsSize
+	billboard.Size = if kind == "Target" then spec.TargetSize elseif kind == "Destroy" then spec.DestroySize else spec.PointsSize
 	billboard.AlwaysOnTop = true
 	billboard.LightInfluence = 0
 	billboard.Adornee = anchor
 	billboard.Parent = Players.LocalPlayer:FindFirstChildOfClass("PlayerGui")
 
-	local label = newLabel("Points", `{spec.ExplosionIcon} +{formatNumber(points)}`, spec.PointsColor, billboard)
+	local icon, word, color = spec.ExplosionIcon, Locale.get("ExplosionWord"), spec.PointsColor
+	if kind == "Destroy" then
+		icon, word, color = spec.DestroyIcon, Locale.get("RowDestruction"), spec.DestroyColor
+	elseif kind == "Target" then
+		icon, word, color = spec.TargetIcon, Locale.get("RowTarget"), spec.TargetColor
+	end
+	local label = newLabel("Points", `{icon} {word} +{formatNumber(points)}`, color, billboard)
 	label.Size = UDim2.fromScale(1, 1)
 	label.TextStrokeTransparency = 0
 	local scale = Instance.new("UIScale")
@@ -331,7 +566,7 @@ function UIController.showPointsPopup(position: Vector3, points: number)
 	Debris:AddItem(billboard, spec.PointsTime + 0.2)
 end
 
--- ScreenGui と UI 部品を生成し、ScreenGui を返す（AimController がスライダーを置くのに使う）
+-- ScreenGui と UI 部品を生成し、ScreenGui を返す（AimController が照準のボタンを置くのに使う）
 function UIController.init(callbacks: Callbacks): ScreenGui
 	local player = Players.LocalPlayer
 	local playerGui = player:WaitForChild("PlayerGui")
@@ -356,7 +591,16 @@ function UIController.init(callbacks: Callbacks): ScreenGui
 	button.AnchorPoint = fireSpec.AnchorPoint
 	addCorner(button, UDim.new(0.5, 0))
 	button.Activated:Connect(function()
-		if currentState == "Aiming" then
+		if currentState == "Finished" then
+			if finalClosed then
+				UIController.retry() -- 結果を閉じた後は「もう一度」
+			else
+				finalClosed = true -- 「終了」：結果を閉じてフィールドへ
+				refresh()
+			end
+		elseif currentState == "Aiming" and not launcherReady then
+			callbacks.onSet()
+		elseif currentState == "Aiming" then
 			callbacks.onFire()
 		elseif currentState == "InFlight" then
 			callbacks.onShockwave()
@@ -367,6 +611,7 @@ function UIController.init(callbacks: Callbacks): ScreenGui
 	local buttonScale = Instance.new("UIScale")
 	buttonScale.Parent = button
 	mainButtonScale = buttonScale
+	mainCaption = newCaption(button)
 
 	-- 途中終了ボタン
 	local endSpec = UI.EndPlayButton
@@ -388,6 +633,62 @@ function UIController.init(callbacks: Callbacks): ScreenGui
 	end)
 	endButton.Parent = gui
 	endPlayButton = endButton
+	newCaption(endButton).Text = Locale.get("BtnEnd")
+
+	-- セットをやめるボタン（発射ボタンの左）
+	local cancelSpec = UI.CancelSetButton
+	local cancelButton = Instance.new("TextButton")
+	cancelButton.Name = "CancelSetButton"
+	cancelButton.Text = cancelSpec.Text
+	cancelButton.TextScaled = true
+	cancelButton.Size = cancelSpec.Size
+	cancelButton.Position = cancelSpec.Position
+	cancelButton.AnchorPoint = cancelSpec.AnchorPoint
+	cancelButton.BackgroundColor3 = cancelSpec.Color
+	cancelButton.TextColor3 = COLORS.Text
+	cancelButton.Visible = false
+	addCorner(cancelButton, UDim.new(0.5, 0))
+	cancelButton.Activated:Connect(function()
+		if currentState == "Aiming" and launcherReady then
+			callbacks.onCancelSet()
+		end
+	end)
+	cancelButton.Parent = gui
+	cancelSetButton = cancelButton
+	newCaption(cancelButton).Text = Locale.get("BtnCancel")
+
+	-- 画面中央上部のコメント（大きな文字）と、その下の操作のヒント（小さな文字）
+	local bannerSpec = UI.Banner
+	local banner = Instance.new("Frame")
+	banner.Name = "Banner"
+	banner.BackgroundTransparency = 1
+	banner.Size = bannerSpec.Size
+	banner.Position = bannerSpec.Position
+	banner.AnchorPoint = Vector2.new(0.5, 0)
+	banner.Visible = false
+	local bannerText = newLabel("Text", "", bannerSpec.Colors.Info, banner)
+	bannerText.Size = UDim2.fromScale(1, 1)
+	bannerText.Font = Enum.Font.GothamBlack
+	bannerText.TextStrokeTransparency = 0
+	local maxSize = Instance.new("UITextSizeConstraint")
+	maxSize.MaxTextSize = bannerSpec.MaxTextSize
+	maxSize.Parent = bannerText
+	local bs = Instance.new("UIScale")
+	bs.Parent = banner
+	local subText = newLabel("Sub", "", bannerSpec.SubColor, banner)
+	subText.Size = bannerSpec.SubSize
+	subText.AnchorPoint = Vector2.new(0.5, 0)
+	subText.Position = UDim2.new(0.5, 0, 1, 2)
+	subText.Font = Enum.Font.GothamBold
+	subText.TextStrokeTransparency = 0.3
+	local subMax = Instance.new("UITextSizeConstraint")
+	subMax.MaxTextSize = bannerSpec.SubMaxTextSize
+	subMax.Parent = subText
+	banner.Parent = gui
+	bannerFrame = banner
+	bannerLabel = bannerText
+	bannerSub = subText
+	bannerScale = bs
 
 	-- 残り弾数
 	local shotsSpec = UI.ShotsLeft
@@ -398,15 +699,59 @@ function UIController.init(callbacks: Callbacks): ScreenGui
 	label.Visible = false
 	shotsLabel = label
 
+	-- 音の ON/OFF（右上。いつでも押せる。PC は M キーでも切り替え）
+	local muteSpec = UI.MuteButton
+	local muteButton = Instance.new("TextButton")
+	muteButton.Name = "MuteButton"
+	muteButton.TextScaled = true
+	muteButton.Size = muteSpec.Size
+	muteButton.Position = muteSpec.Position
+	muteButton.AnchorPoint = muteSpec.AnchorPoint
+	muteButton.BackgroundColor3 = muteSpec.Color
+	muteButton.BackgroundTransparency = muteSpec.Transparency
+	muteButton.TextColor3 = COLORS.Text
+	addCorner(muteButton, UDim.new(0.5, 0))
+	local function updateMuteButton()
+		muteButton.Text = if SoundController.isMuted() then muteSpec.OffText else muteSpec.OnText
+	end
+	local function toggleMute()
+		SoundController.setMuted(not SoundController.isMuted())
+		updateMuteButton()
+	end
+	muteButton.Activated:Connect(toggleMute)
+	UserInputService.InputBegan:Connect(function(input: InputObject, processed: boolean)
+		if not processed and input.KeyCode == Enum.KeyCode.M then
+			toggleMute()
+		end
+	end)
+	updateMuteButton()
+	muteButton.Parent = gui
+
+	-- 画面上部中央のスコア枠（縦並びで固定）：スコア → コンボ。他の文字はこの枠に重ねない
+	local zoneSpec = UI.ScoreZone
+	local zone = Instance.new("Frame")
+	zone.Name = "ScoreZone"
+	zone.BackgroundTransparency = 1
+	zone.Size = UDim2.fromOffset(UI.LiveScore.Size.X.Offset, 0)
+	zone.AutomaticSize = Enum.AutomaticSize.Y
+	zone.Position = zoneSpec.Position
+	zone.AnchorPoint = Vector2.new(0.5, 0)
+	local zoneLayout = Instance.new("UIListLayout")
+	zoneLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	zoneLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+	zoneLayout.Padding = UDim.new(0, zoneSpec.Gap)
+	zoneLayout.Parent = zone
+	zone.Parent = gui
+
 	-- 特大リアルタイムスコア（ショット中だけ。等幅・3桁区切り）
 	local liveSpec = UI.LiveScore
 	local live = Instance.new("TextLabel")
 	live.Name = "LiveScore"
+	live.LayoutOrder = 1
 	live.BackgroundTransparency = 1
 	live.Size = liveSpec.Size
-	live.Position = liveSpec.Position
-	live.AnchorPoint = Vector2.new(0.5, 0)
 	live.Text = "0"
+	live.RichText = true -- 小さい「スコア」の文字と大きな数字を1行に並べる
 	live.TextScaled = false
 	live.TextSize = liveSpec.TextSize
 	live.FontFace = Font.new("rbxasset://fonts/families/RobotoMono.json", Enum.FontWeight.Bold)
@@ -420,23 +765,25 @@ function UIController.init(callbacks: Callbacks): ScreenGui
 	stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual
 	stroke.Enabled = false
 	stroke.Parent = live
-	live.Parent = gui
+	live.Parent = zone
 	liveLabel = live
 	liveScale = ls
 	liveStroke = stroke
 
-	-- コンボ表示（リアルタイムスコアの下。アイコン＋倍率だけ）
+	-- コンボ表示（スコア枠の中、スコアのすぐ下。🔗 コンボ ×1.7）
 	local popupSpec = UI.Popup
-	local combo = newLabel("ComboPopup", "", popupSpec.ComboColor, gui)
+	local combo = newLabel("ComboPopup", "", popupSpec.ComboColor, zone)
+	combo.LayoutOrder = 2
 	combo.Size = popupSpec.ComboSize
-	combo.Position = popupSpec.ComboPosition
-	combo.AnchorPoint = Vector2.new(0.5, 0)
 	combo.TextStrokeTransparency = 0
 	combo.Visible = false
 	local cs = Instance.new("UIScale")
 	cs.Parent = combo
 	comboLabel = combo
 	comboScale = cs
+
+	-- スコアの上げ方パネル（左）
+	createScoreGuide(gui)
 
 	-- 爆発地点の点数ポップアップを置く場所（ローカル専用）
 	local folder = Instance.new("Folder")
@@ -457,10 +804,14 @@ end
 
 function UIController.setState(state: Types.SessionState)
 	local previous = currentState
+	if state == "Finished" and previous ~= "Finished" then
+		finalClosed = false -- 新しい結果は開いた状態から
+	end
 	if state == "Aiming" and (previous == "Idle" or previous == "Finished") then
 		shotsFired = 0 -- 新しいプレイ
 	end
 	if state == "InFlight" and previous ~= "InFlight" then
+		inFlightSince = os.clock()
 		shotsFired += 1
 		shockwaveUsed = false -- 新しいショット
 		liveTarget = 0 -- リアルタイムスコアは 0 から
@@ -468,6 +819,13 @@ function UIController.setState(state: Types.SessionState)
 		comboMultiplier = 1
 	end
 	currentState = state
+	refresh()
+end
+
+-- 発射台のセット状態と、キャラクターが発射台の後ろに近いか（セットボタンを押せるか）
+function UIController.setLauncher(ready: boolean, near: boolean)
+	launcherReady = ready
+	launcherNear = near
 	refresh()
 end
 
@@ -489,15 +847,17 @@ function UIController.showShotResult(result: Types.ShotResult)
 
 	local total = num(b.total)
 	local diff = total - num(result.bestBefore)
-	newRow(panel, 1, `#{num(result.shotIndex)}`, if result.isBest then LABELS.NewBest else "", COLORS.Best)
-	newRow(panel, 2, LABELS.Destruction, formatNumber(num(b.destruction)), COLORS.Text)
-	newRow(panel, 3, LABELS.Chain, formatNumber(num(b.chain)), COLORS.Text)
-	newRow(panel, 4, LABELS.Physics, formatNumber(num(b.physics)), COLORS.Text)
-	newRow(panel, 5, LABELS.Target, formatNumber(num(b.target)), COLORS.Text)
-	newRow(panel, 6, LABELS.Total, formatNumber(total), COLORS.Best)
+	local shotIndex = num(result.shotIndex)
+	lastShotBest = result.isBest == true and shotIndex >= 2
+	newRow(panel, 1, shotLabel(shotIndex), if result.isBest then `{LABELS.NewBest} {Locale.get("RowNewBest")}` else "", COLORS.Best)
+	newRow(panel, 2, `{LABELS.Destruction} {Locale.get("RowDestruction")}`, formatNumber(num(b.destruction)), COLORS.Text)
+	newRow(panel, 3, `{LABELS.Chain} {Locale.get("RowChain")}`, formatNumber(num(b.chain)), COLORS.Text)
+	newRow(panel, 4, `{LABELS.Physics} {Locale.get("RowPhysics")}`, formatNumber(num(b.physics)), COLORS.Text)
+	newRow(panel, 5, `{LABELS.Target} {Locale.get("RowTarget")}`, formatNumber(num(b.target)), COLORS.Text)
+	newRow(panel, 6, `{LABELS.Total} {Locale.get("RowTotal")}`, formatNumber(total), COLORS.Best)
 	-- 自己ベスト（このショットより前のベスト）との差。1発目は比べる相手がないので表示しない
-	if num(result.shotIndex) > 1 then
-		newRow(panel, 7, LABELS.Best, signed(diff), if diff >= 0 then COLORS.Plus else COLORS.Minus)
+	if shotIndex > 1 then
+		newRow(panel, 7, `{LABELS.Best} {Locale.get("RowVsBest")}`, signed(diff), if diff >= 0 then COLORS.Plus else COLORS.Minus)
 	end
 
 	panel.Visible = currentState == "ShotResult"
@@ -513,18 +873,19 @@ function UIController.showPlayResult(result: Types.PlayResult)
 	clearRows(panel)
 
 	local bestIndex = num(result.bestShotIndex)
-	newRow(panel, 1, `{LABELS.Best} #{bestIndex}`, formatNumber(num(result.bestTotal)), COLORS.Best)
+	newRow(panel, 1, `{LABELS.Best} {Locale.get("RowBest")} {shotLabel(bestIndex)}`, formatNumber(num(result.bestTotal)), COLORS.Best)
 	if typeof(result.shots) == "table" then
 		for i, shot in result.shots do
 			local index = num(shot.shotIndex)
-			newRow(panel, 1 + i, `#{index}`, formatNumber(num(shot.breakdown.total)), if index == bestIndex then COLORS.Best else COLORS.Text)
+			newRow(panel, 1 + i, shotLabel(index), formatNumber(num(shot.breakdown.total)), if index == bestIndex then COLORS.Best else COLORS.Text)
 		end
 	end
 
+	-- もう一度（中央の結果パネル）。右下のメインボタンは「終了」（結果を閉じてフィールドへ）
 	local retry = Instance.new("TextButton")
 	retry.Name = "RetryButton"
 	retry.LayoutOrder = 100
-	retry.Text = LABELS.Retry
+	retry.Text = `{LABELS.Retry} {Locale.get("BtnRetry")}`
 	retry.TextScaled = true
 	retry.Size = UDim2.new(1, 0, 0, UI.RetryButton.Height)
 	retry.BackgroundColor3 = UI.RetryButton.Color
@@ -535,7 +896,8 @@ function UIController.showPlayResult(result: Types.PlayResult)
 	end)
 	retry.Parent = panel
 
-	panel.Visible = currentState == "Finished"
+	finalClosed = false
+	refresh()
 end
 
 -- 即リトライ（プレイ終了中だけ）

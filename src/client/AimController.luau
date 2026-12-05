@@ -1,8 +1,8 @@
 --!strict
 -- 照準・予測線・発射入力・発射後の弾の表示・衝撃波入力（段階3）
 -- ブラッシュアップ v2：予測線の到達点マーカー、当たる建物のハイライト、飛行中の衝撃波の有効範囲ガイド
--- 横位置 X：A／D・←／→（PC）、画面下のスライダー（タッチ端末）
--- 角度：ポインター（マウス／タッチ）から床面へのレイの交点の方向
+-- 横位置 X：A／D・←／→（PC）、左下のボタン ◀ ▶（スマホ・PC）
+-- 角度：ポインター（マウス／タッチ）から床面へのレイの交点の方向、または左下のボタン ↶ ↷
 -- 発射：発射ボタン、Space／Enter（Aiming のときだけ）
 
 local CollectionService = game:GetService("CollectionService")
@@ -17,6 +17,8 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config"))
 local Types = require(Shared:WaitForChild("Types"))
 local Reflection = require(Shared:WaitForChild("Reflection"))
+
+local Locale = require(script.Parent.Locale)
 
 export type Options = {
 	gui: ScreenGui,
@@ -35,6 +37,7 @@ type VisualPart = {
 local AimController = {}
 
 local state: Types.SessionState = "Idle"
+local launcherReady = false -- 発射台をセットしたか（LauncherController が設定する）。セットしていない間は照準・発射しない
 local aimX = 0
 local aimAngle = 0
 local firePendingUntil = 0
@@ -48,7 +51,7 @@ local inFlightSince = 0 -- InFlight になった時刻（os.clock）
 
 local leftHeld = false
 local rightHeld = false
-local pointerMode: "Mouse" | "Touch" = "Mouse"
+local pointerMode: "Mouse" | "Touch" | "Pad" = "Mouse"
 local touchAimScreenPos: Vector2? = nil
 local uiTouches: { [InputObject]: boolean } = {} -- UI 上で始まったタッチ（照準に使わない）
 
@@ -79,9 +82,10 @@ local DESTRUCTIBLE_TAGS = {
 	Config.Tags.DestructibleHighValue,
 }
 
-local sliderTrack: TextButton? = nil
-local sliderKnob: Frame? = nil
-local sliderDrag: InputObject? = nil
+-- 照準のボタン（左下）：押している入力（ボタン名 → 入力）
+local padFrame: Frame? = nil
+local padButtons: { [string]: TextButton } = {}
+local padHeld: { [string]: InputObject } = {}
 
 local predictParams = RaycastParams.new()
 predictParams.FilterType = Enum.RaycastFilterType.Include
@@ -389,7 +393,7 @@ local function onServerBulletAdded(inst: Instance)
 	ball.CanQuery = false
 	ball.CanTouch = false
 	ball.CastShadow = false
-	ball.Material = Enum.Material.Neon
+	ball.Material = Config.BulletVisualMaterial
 	ball.Color = Config.BulletVisualColor
 	ball.CFrame = CFrame.new(origin)
 	ball.Parent = folder
@@ -514,82 +518,102 @@ local function setTouchAim(position: Vector3)
 	touchAimScreenPos = Vector2.new(position.X, position.Y - Config.TouchAimOffsetPx)
 end
 
-local function setXFromSliderScreenX(px: number)
-	local track = sliderTrack
-	if not track or track.AbsoluteSize.X <= 0 then
+-- 照準のボタン（画面の左下）：押している間、向きを回す（↶ ↷）・位置を動かす（◀ ▶）
+local function createAimPad(gui: ScreenGui)
+	local spec = Config.UI.AimPad
+	local size = spec.ButtonSize
+	local frame = Instance.new("Frame")
+	frame.Name = "AimPad"
+	frame.BackgroundTransparency = 1
+	frame.Size = UDim2.fromOffset(size * 2 + spec.CaptionWidth + spec.Gap * 2, size * 2 + spec.Gap)
+	frame.Position = spec.Position
+	frame.AnchorPoint = spec.AnchorPoint
+	frame.Visible = false
+
+	local function newPadButton(name: string, text: string, column: number, row: number, hold: string)
+		local button = Instance.new("TextButton")
+		button.Name = name
+		button.Text = text
+		button.TextScaled = true
+		button.Font = Enum.Font.GothamBlack
+		button.AutoButtonColor = false
+		button.Size = UDim2.fromOffset(size, size)
+		button.Position = UDim2.fromOffset(column * (size + spec.CaptionWidth + spec.Gap * 2), row * (size + spec.Gap))
+		button.BackgroundColor3 = spec.Color
+		button.BackgroundTransparency = spec.Transparency
+		button.TextColor3 = spec.TextColor
+		local corner = Instance.new("UICorner")
+		corner.CornerRadius = UDim.new(0.25, 0)
+		corner.Parent = button
+		button.InputBegan:Connect(function(input: InputObject)
+			if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+				padHeld[hold] = input
+				pointerMode = "Pad" -- ボタンで向きを変えている間は、マウス・指の位置で向きを上書きしない
+			end
+		end)
+		button.Parent = frame
+		padButtons[hold] = button
+	end
+	local function newPadCaption(name: string, key: string, row: number)
+		local label = Instance.new("TextLabel")
+		label.Name = name
+		label.BackgroundTransparency = 1
+		label.Size = UDim2.fromOffset(spec.CaptionWidth, size)
+		label.Position = UDim2.fromOffset(size + spec.Gap, row * (size + spec.Gap))
+		label.Font = Enum.Font.GothamBold
+		label.TextScaled = true
+		label.TextColor3 = spec.TextColor
+		label.TextStrokeTransparency = 0.3
+		label.Text = Locale.get(key)
+		label.Parent = frame
+	end
+	newPadButton("TurnLeft", spec.TurnLeftText, 0, 0, "TurnLeft")
+	newPadButton("TurnRight", spec.TurnRightText, 1, 0, "TurnRight")
+	newPadCaption("TurnCaption", "BtnTurn", 0)
+	newPadButton("MoveLeft", spec.MoveLeftText, 0, 1, "MoveLeft")
+	newPadButton("MoveRight", spec.MoveRightText, 1, 1, "MoveRight")
+	newPadCaption("MoveCaption", "BtnMove", 1)
+
+	-- 指・マウスを離したら止める（ボタンの外で離しても止まる）
+	UserInputService.InputEnded:Connect(function(input: InputObject)
+		for hold, held in padHeld do
+			if input == held or (input.UserInputType == Enum.UserInputType.MouseButton1 and held.UserInputType == Enum.UserInputType.MouseButton1) then
+				padHeld[hold] = nil
+			end
+		end
+	end)
+
+	frame.Parent = gui
+	padFrame = frame
+end
+
+local function releasePad()
+	table.clear(padHeld)
+end
+
+local function updateAimPad(dt: number)
+	local frame = padFrame
+	local active = state == "Aiming" and launcherReady
+	if frame then
+		frame.Visible = active
+	end
+	if not active then
+		releasePad()
+	end
+	local spec = Config.UI.AimPad
+	for hold, button in padButtons do
+		button.BackgroundColor3 = if padHeld[hold] then spec.PressedColor else spec.Color
+	end
+	if not active then
 		return
 	end
-	local rel = math.clamp((px - track.AbsolutePosition.X) / track.AbsoluteSize.X, 0, 1)
-	setAimX((rel * 2 - 1) * Config.LaunchHalfWidth)
-end
-
-local function createSlider(gui: ScreenGui)
-	local spec = Config.UI.AimSlider
-	local track = Instance.new("TextButton") -- GuiButton にして、上のタッチを UI 入力として扱わせる
-	track.Name = "AimSlider"
-	track.Text = ""
-	track.AutoButtonColor = false
-	track.Size = spec.Size
-	track.Position = spec.Position
-	track.AnchorPoint = spec.AnchorPoint
-	track.BackgroundColor3 = spec.TrackColor
-	track.BackgroundTransparency = spec.TrackTransparency
-	local trackCorner = Instance.new("UICorner")
-	trackCorner.CornerRadius = UDim.new(0.5, 0)
-	trackCorner.Parent = track
-
-	local knob = Instance.new("Frame")
-	knob.Name = "Knob"
-	knob.Size = UDim2.new(0, spec.KnobWidth, 1, 0)
-	knob.AnchorPoint = Vector2.new(0.5, 0)
-	knob.BackgroundColor3 = spec.KnobColor
-	knob.Active = false
-	local knobCorner = Instance.new("UICorner")
-	knobCorner.CornerRadius = UDim.new(0.5, 0)
-	knobCorner.Parent = knob
-	knob.Parent = track
-
-	track.InputBegan:Connect(function(input: InputObject)
-		if state ~= "Aiming" then
-			return
-		end
-		if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
-			sliderDrag = input
-			setXFromSliderScreenX(input.Position.X)
-		end
-	end)
-	UserInputService.InputChanged:Connect(function(input: InputObject)
-		local drag = sliderDrag
-		if not drag or state ~= "Aiming" then
-			return
-		end
-		local isSameTouch = input == drag
-		local isMouseDrag = drag.UserInputType == Enum.UserInputType.MouseButton1
-			and input.UserInputType == Enum.UserInputType.MouseMovement
-		if isSameTouch or isMouseDrag then
-			setXFromSliderScreenX(input.Position.X)
-		end
-	end)
-	UserInputService.InputEnded:Connect(function(input: InputObject)
-		local drag = sliderDrag
-		if drag and (input == drag or input.UserInputType == drag.UserInputType and input.UserInputType == Enum.UserInputType.MouseButton1) then
-			sliderDrag = nil
-		end
-	end)
-
-	track.Parent = gui
-	sliderTrack = track
-	sliderKnob = knob
-end
-
-local function updateSliderKnob()
-	local knob = sliderKnob
-	if knob then
-		knob.Position = UDim2.fromScale((aimX / Config.LaunchHalfWidth + 1) / 2, 0)
+	local turn = (if padHeld.TurnRight then 1 else 0) - (if padHeld.TurnLeft then 1 else 0)
+	if turn ~= 0 then
+		aimAngle = math.clamp(aimAngle + turn * Config.AimTurnSpeed * dt, -Config.AimAngleMax, Config.AimAngleMax)
 	end
-	local track = sliderTrack
-	if track then
-		track.Visible = state == "Aiming"
+	local move = (if padHeld.MoveRight then 1 else 0) - (if padHeld.MoveLeft then 1 else 0)
+	if move ~= 0 then
+		setAimX(aimX + move * Config.AimSlideSpeed * dt)
 	end
 end
 
@@ -602,6 +626,9 @@ local function connectInput()
 		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
 			if state == "InFlight" then
 				AimController.requestShockwave()
+			elseif state == "Aiming" and launcherReady and input.UserInputType == Enum.UserInputType.MouseButton1 then
+				-- PC：ねらったその場でクリックして発射（右下の🔥までマウスを動かすと、その間に照準がずれるため）
+				AimController.requestFire()
 			end
 			return
 		end
@@ -628,7 +655,8 @@ local function connectInput()
 		end
 	end)
 	UserInputService.InputChanged:Connect(function(input: InputObject)
-		if input.UserInputType == Enum.UserInputType.MouseMovement then
+		-- ボタンを押している間は、マウスの小さな動きで向きを奪わない
+		if input.UserInputType == Enum.UserInputType.MouseMovement and next(padHeld) == nil then
 			pointerMode = "Mouse"
 		end
 	end)
@@ -680,7 +708,8 @@ local function updateShockwaveGuide()
 end
 
 local function onRenderStep(dt: number)
-	if state == "Aiming" then
+	updateAimPad(dt)
+	if state == "Aiming" and launcherReady then
 		local slide = (if rightHeld then 1 else 0) - (if leftHeld then 1 else 0)
 		if slide ~= 0 then
 			setAimX(aimX + slide * Config.AimSlideSpeed * dt)
@@ -708,7 +737,6 @@ local function onRenderStep(dt: number)
 	end
 	updateShownBullets(dt)
 	updateShockwaveGuide()
-	updateSliderKnob()
 end
 
 -- ============================================================
@@ -722,9 +750,7 @@ function AimController.init(options: Options)
 	onBulletShown = options.onBulletShown
 	onReflect = options.onReflect
 	createVisuals()
-	if UserInputService.TouchEnabled then
-		createSlider(options.gui)
-	end
+	createAimPad(options.gui)
 	connectInput()
 	watchServerBullets()
 	RunService.RenderStepped:Connect(onRenderStep)
@@ -733,6 +759,11 @@ end
 
 function AimController.setState(newState: Types.SessionState)
 	print(`[Aim] state: {newState}`)
+	-- 新しいプレイ（開始・リトライ）では照準を正面・中央に戻す
+	if newState == "Aiming" and (state == "Finished" or state == "Idle") then
+		aimX = 0
+		aimAngle = 0
+	end
 	if newState == "InFlight" and state ~= "InFlight" then
 		inFlightSince = os.clock()
 		shockwaveSent = false
@@ -740,12 +771,29 @@ function AimController.setState(newState: Types.SessionState)
 	state = newState
 	firePendingUntil = 0
 	if newState ~= "Aiming" then
-		sliderDrag = nil
+		releasePad()
 	end
-	setVisualsVisible(newState == "Aiming")
+	setVisualsVisible(newState == "Aiming" and launcherReady)
 	if newState ~= "Aiming" then
 		updateTargetHighlight(nil)
 	end
+end
+
+-- 発射台をセットした／解除した（セットしている間だけ照準・予測線・発射ができる）
+function AimController.setLauncherReady(ready: boolean)
+	launcherReady = ready
+	if not ready then
+		releasePad()
+		leftHeld = false
+		rightHeld = false
+		updateTargetHighlight(nil)
+	end
+	setVisualsVisible(state == "Aiming" and ready)
+end
+
+-- 現在の発射位置 X と角度（度）。発射台の見た目の位置・向きに使う
+function AimController.getAim(): (number, number)
+	return aimX, aimAngle
 end
 
 -- 発射を要求する（最終判定はサーバー）。送るのは入力（x・角度）だけ
@@ -753,6 +801,9 @@ function AimController.requestFire()
 	if state ~= "Aiming" then
 		print(`[Aim] fire ignored: state={state}`)
 		return
+	end
+	if not launcherReady then
+		return -- 発射台をセットしていない（UI がセットを案内する）
 	end
 	local remote = fireRemote
 	if not remote then

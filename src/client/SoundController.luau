@@ -36,6 +36,8 @@ local KEYS: { SoundKey } = { "Launch", "Reflect", "Shockwave", "GlassBreak", "Bu
 local SoundController = {}
 
 local pools: { [SoundKey]: Pool } = {}
+local masterGroup: SoundGroup? = nil -- すべての効果音をまとめる（全体の音量・消音）
+local muted = false
 
 local function specOf(key: SoundKey): SoundSpec
 	local s = Config.Sounds
@@ -63,6 +65,11 @@ function SoundController.init()
 	local folder = Instance.new("Folder")
 	folder.Name = "DSA_Sounds"
 	folder.Parent = SoundService
+	local group = Instance.new("SoundGroup")
+	group.Name = "DSA_Master"
+	group.Volume = Config.Sounds.MasterVolume
+	group.Parent = SoundService
+	masterGroup = group
 
 	local preload: { Instance } = {}
 	for _, key in KEYS do
@@ -74,6 +81,7 @@ function SoundController.init()
 			sound.SoundId = spec.Id
 			sound.Volume = spec.Volume
 			sound.PlaybackSpeed = spec.PlaybackSpeed
+			sound.SoundGroup = group
 			sound.Parent = folder
 			table.insert(sounds, sound)
 		end
@@ -94,7 +102,7 @@ end
 -- 効果音を鳴らす。pitch は PlaybackSpeed に掛ける倍率（反射のピッチ上昇などに使う）
 function SoundController.play(key: SoundKey, pitch: number?)
 	local pool = pools[key]
-	if not pool then
+	if not pool or muted then
 		return
 	end
 	local now = os.clock()
@@ -107,6 +115,20 @@ function SoundController.play(key: SoundKey, pitch: number?)
 	sound.PlaybackSpeed = pool.spec.PlaybackSpeed * (pitch or 1)
 	sound.TimePosition = 0
 	sound:Play()
+end
+
+-- 音を消す／戻す（右上の 🔊/🔇 ボタン・M キー）
+function SoundController.setMuted(value: boolean)
+	muted = value
+	local group = masterGroup
+	if group then
+		group.Volume = if value then 0 else Config.Sounds.MasterVolume
+	end
+	print(`[Sound] muted: {value}`)
+end
+
+function SoundController.isMuted(): boolean
+	return muted
 end
 
 -- 反射回数に応じたピッチ（1回目 1.0、2回目 1.15 …、上限あり）

@@ -14,7 +14,7 @@ local BulletService = require(script.BulletService)
 local DestructionManager = require(script.DestructionManager)
 local GameServer = require(script.GameServer)
 
--- プレイヤーのキャラクターは使わない
+-- キャラクターは、ステージ（出現位置 FieldSpawn）を作ってから出す（下の StageBuilder.build の後）
 Players.CharacterAutoLoads = false
 
 -- CollisionGroup：Bullet × ReflectWall は衝突しない（壁反射はスクリプトで行う）。それ以外は衝突する
@@ -55,6 +55,34 @@ remoteFolder.Parent = ReplicatedStorage
 
 -- ステージ → 弾 → 破壊 → ゲーム進行の順に初期化（BulletService は Arena の壁を参照する）
 StageBuilder.build()
+
+-- プレイヤーのキャラクターを、発射ラインより手前のフィールド（FieldSpawn）に出す。
+-- キャラクターは歩いて発射台の後ろへ行き、発射台をセットする（発射台と照準はクライアントの見た目。判定はサーバー）
+Players.CharacterAutoLoads = true
+local function watchCharacter(player: Player)
+	player.CharacterAdded:Connect(function(character: Model)
+		-- 出現直後は位置がまだ確定していないことがあるので、少し待ってから移す
+		character:WaitForChild("HumanoidRootPart", 5)
+		task.wait()
+		StageBuilder.placeCharacterInField(character)
+	end)
+	local character = player.Character
+	if character then
+		StageBuilder.placeCharacterInField(character)
+	end
+end
+Players.PlayerAdded:Connect(watchCharacter)
+for _, player in Players:GetPlayers() do
+	watchCharacter(player)
+end
+for _, player in Players:GetPlayers() do
+	if not player.Character then
+		task.spawn(function()
+			player:LoadCharacter()
+		end)
+	end
+end
+
 BulletService.init()
 DestructionManager.init(remotes.Effect, remotes.ScorePopup)
 GameServer.init(remotes)

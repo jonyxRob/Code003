@@ -241,6 +241,45 @@ function EffectsController.decorateBullet(ball: BasePart)
 	light.Parent = ball
 end
 
+-- 発射台（スリングショット）の発射：支柱の間の白い閃光・前へ飛ぶ空気の筋・土ぼこり
+function EffectsController.muzzleBlast(position: Vector3, direction: Vector3)
+	local spec = FX.Muzzle
+	local flash = newFxPart("MuzzleFlash", Enum.PartType.Ball, spec.FlashColor)
+	flash.Size = Vector3.one * spec.FlashSize
+	flash.CFrame = CFrame.new(position)
+	tween(flash, spec.FlashTime, { Size = Vector3.one * (spec.FlashSize * 1.8), Transparency = 1 })
+	Debris:AddItem(flash, spec.Cleanup)
+
+	-- 粒子は発射方向へ噴き出す（ParticleEmitter の放出方向は Attachment の +Y なので、+Y を発射方向へ向ける）
+	local anchor = newFxPart("MuzzleAnchor", Enum.PartType.Block, Color3.new())
+	anchor.Transparency = 1
+	anchor.Size = Vector3.one * 0.2
+	local up = if math.abs(direction.Y) < 0.99 then Vector3.yAxis else Vector3.xAxis
+	anchor.CFrame = CFrame.fromMatrix(position, direction:Cross(up).Unit, direction)
+	local attachment = Instance.new("Attachment")
+	attachment.Parent = anchor
+	local function emit(texture: string, color: ColorSequence, count: number, size: NumberSequence, speed: NumberRange, lifetime: NumberRange, spread: number, lightEmission: number)
+		local emitter = Instance.new("ParticleEmitter")
+		emitter.Enabled = false
+		emitter.Texture = texture
+		emitter.Color = color
+		emitter.Size = size
+		emitter.Speed = speed
+		emitter.Lifetime = lifetime
+		emitter.SpreadAngle = Vector2.new(spread, spread)
+		emitter.LightEmission = lightEmission
+		emitter.Drag = 3
+		emitter.Transparency = NumberSequence.new(0.1, 1)
+		emitter.Rotation = NumberRange.new(0, 360)
+		emitter.RotSpeed = NumberRange.new(-120, 120)
+		emitter.Parent = attachment
+		emitter:Emit(count)
+	end
+	emit(FX.Textures.Spark, ColorSequence.new(Color3.new(1, 1, 1), spec.FireColor), spec.FireParticles, NumberSequence.new(2.5, 0), spec.FireSpeed, spec.FireLifetime, 20, 1)
+	emit(FX.Textures.Smoke, ColorSequence.new(spec.SmokeColor), spec.SmokeParticles, sizeRange(spec.SmokeSize), spec.SmokeSpeed, spec.SmokeLifetime, 45, 0)
+	Debris:AddItem(anchor, spec.Cleanup)
+end
+
 -- 壁反射：壁面に光の波紋＋火花、反射音（count 回目の反射でピッチを上げる）
 function EffectsController.wallHit(center: Vector3, count: number)
 	local spec = FX.WallHit

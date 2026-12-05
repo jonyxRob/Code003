@@ -1,5 +1,6 @@
 --!strict
--- クライアント起動と連携（段階5＋ブラッシュアップ v2＋演出ブラッシュアップ）
+-- クライアント起動と連携（段階5＋ブラッシュアップ v2＋演出ブラッシュアップ＋キャラクターと発射台）
+-- 流れ：フィールドを歩いて発射台の後ろへ → セット → ねらって発射 → 衝撃波 → 結果 → フィールドに戻る
 -- 演出（パーティクル・ライト・サウンド・カメラ）はすべてクライアントで完結させる
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -12,6 +13,7 @@ local Types = require(Shared:WaitForChild("Types"))
 
 local AimController = require(script.AimController)
 local CameraController = require(script.CameraController)
+local LauncherController = require(script.LauncherController)
 local EffectsController = require(script.EffectsController)
 local SoundController = require(script.SoundController)
 local UIController = require(script.UIController)
@@ -103,17 +105,31 @@ scorePopupRemote.OnClientEvent:Connect(function(kind: unknown, position: unknown
 	end
 	if kind == "Combo" then
 		UIController.showCombo(value)
-	elseif kind == "Explosion" then
-		UIController.showPointsPopup(position, value)
+	elseif kind == "Explosion" or kind == "Destroy" or kind == "Target" then
+		UIController.showPointsPopup(position, value, kind :: any) -- 上の比較で3種類のどれかに絞ってある
 	elseif kind == "Total" then
 		UIController.setLiveTotal(value)
 	end
 end)
 
-CameraController.init(function(): Vector3?
-	return AimController.getShownBulletPosition()
-end)
+CameraController.init({
+	getBullet = function(): Vector3?
+		return AimController.getShownBulletPosition()
+	end,
+	getCharacter = function(): Vector3?
+		return LauncherController.getCharacterPosition()
+	end,
+	getAim = function(): (number, number)
+		return AimController.getAim()
+	end,
+	isLauncherReady = function(): boolean
+		return LauncherController.isReady()
+	end,
+})
 local gui = UIController.init({
+	onSet = function()
+		LauncherController.requestSet()
+	end,
 	onFire = function()
 		AimController.requestFire()
 	end,
@@ -122,7 +138,13 @@ local gui = UIController.init({
 	end,
 	onEndPlay = function()
 		print("[Client] end play")
+		-- サーバーの返事（Finished）が届くまでの間に発射ボタンが押されても撃たないよう、先にセットを解除する
+		LauncherController.cancelSet(false)
 		endPlayRemote:FireServer()
+	end,
+	onCancelSet = function()
+		print("[Client] cancel set")
+		LauncherController.cancelSet()
 	end,
 	onRetry = function()
 		print("[Client] retry")
@@ -138,10 +160,23 @@ AimController.init({
 	end,
 	onBulletShown = function(ball: BasePart)
 		EffectsController.decorateBullet(ball)
+		local muzzlePos, muzzleDir = LauncherController.getMuzzle()
+		EffectsController.muzzleBlast(muzzlePos, muzzleDir)
 		SoundController.play("Launch")
 	end,
 	onReflect = function(center: Vector3, count: number)
 		EffectsController.wallHit(center, count)
+	end,
+})
+
+-- 発射台とキャラクター：セット状態・近さが変わったら、照準・UI に伝える（カメラは毎フレーム問い合わせる）
+LauncherController.init({
+	getAim = function(): (number, number)
+		return AimController.getAim()
+	end,
+	onChanged = function()
+		AimController.setLauncherReady(LauncherController.isReady())
+		UIController.setLauncher(LauncherController.isReady(), LauncherController.isNear())
 	end,
 })
 
@@ -151,6 +186,7 @@ stateRemote.OnClientEvent:Connect(function(value: unknown)
 		warn(`[Client] unknown state: {tostring(value)}`)
 		return
 	end
+	LauncherController.setState(state) -- 新しい照準・プレイ終了ではセットを解除する（先に行う）
 	AimController.setState(state)
 	UIController.setState(state)
 	CameraController.setState(state)

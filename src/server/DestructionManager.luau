@@ -45,9 +45,12 @@ local popupRemote: RemoteEvent? = nil
 local lastComboSent = 0 -- 同じ倍率を連続して送らないため
 -- 爆発の処理中だけ数値になる：その爆発で加わった点数の合計（ポップアップ用）
 local explosionPoints: number? = nil
+-- 爆発以外の破壊の点数を、建物ごとに少しの間まとめてから送る（パーツごとに出すと数が多すぎるため。表示だけ）
+type PendingPoints = { points: number, sum: Vector3, count: number, since: number }
+local pendingDestroyPoints: { [string]: PendingPoints } = {}
 
 -- プレイ中のポップアップ（アイコン＋数値）をクライアントへ送る。表示だけで、スコアには関与しない
-local function sendPopup(kind: "Combo" | "Explosion" | "Total", position: Vector3, value: number)
+local function sendPopup(kind: "Combo" | "Explosion" | "Destroy" | "Target" | "Total", position: Vector3, value: number)
 	local remote = popupRemote
 	if not remote then
 		return
@@ -329,6 +332,7 @@ function destroyPart(part: BasePart, cause: DestroyCause): boolean
 	if tracker then
 		local building = part:GetAttribute("BuildingId")
 		local p = part.Position
+		local targetBefore = tracker.targetAwarded
 		local points = tracker:recordDestruction({
 			id = id,
 			buildingId = if typeof(building) == "string" then building else "?",
@@ -341,8 +345,24 @@ function destroyPart(part: BasePart, cause: DestroyCause): boolean
 			z = p.Z,
 		})
 		-- プレイ中のポップアップ（表示だけ。スコアはサーバーで確定済み）
+		-- 黄金ターゲットのボーナスは「ターゲット +20,000」として壊した場所に別に出す
+		if tracker.targetAwarded and not targetBefore then
+			local bonus = math.round(Config.GoldenBonus)
+			sendPopup("Target", p, bonus)
+			points -= bonus
+		end
 		if explosionPoints then
 			explosionPoints += points -- 爆発の合計は、爆発の処理が終わってからまとめて送る
+		elseif points > 0 then
+			local key = if typeof(building) == "string" then building else "?"
+			local pending = pendingDestroyPoints[key]
+			if pending then
+				pending.points += points
+				pending.sum += p
+				pending.count += 1
+			else
+				pendingDestroyPoints[key] = { points = points, sum = p, count = 1, since = os.clock() }
+			end
 		end
 		if tracker.combo >= 2 then
 			sendPopup("Combo", p, tracker:comboMultiplier())
@@ -674,6 +694,17 @@ local function logDebris()
 	end
 end
 
+-- 建物ごとにまとめた破壊の点数を、まとめ始めてから PopupGatherTime 秒たったら、壊れた場所の平均の位置へ送る
+local function flushDestroyPoints()
+	local now = os.clock()
+	for key, pending in pendingDestroyPoints do
+		if now - pending.since >= Config.PopupGatherTime then
+			pendingDestroyPoints[key] = nil
+			sendPopup("Destroy", pending.sum / pending.count, pending.points)
+		end
+	end
+end
+
 -- ショット中の合計スコアを、変わったときだけ ScoreSyncInterval ごとに送る（リアルタイムスコア表示用）
 local lastTotalSent = 0
 local lastTotalSentAt = 0
@@ -702,6 +733,7 @@ function DestructionManager.init(remote: RemoteEvent, scorePopupRemote: RemoteEv
 		processDebrisLifetime()
 		logDebris()
 		syncTotal()
+		flushDestroyPoints()
 	end)
 end
 

@@ -3,21 +3,25 @@
 -- 座標系：X＝横、Y＝上、Z＝奥行き（−Z が奥）。単位は stud／秒／度。
 
 -- ステージ寸法（派生値の計算に使うため、先にローカルで定義する）
-local ARENA_HALF_WIDTH = 60 -- 反射壁の内面の X（±）。指示書の初期値 40 から 1.5 倍に変更（柱を狙いやすくするため）
-local LAUNCH_DEPTH = 35 -- 発射ラインから街の手前までの奥行き
-local TOWN_DEPTH = 80 -- 街エリアの奥行き
-local WALL_HEIGHT = 24
+-- 第3弾：巨大スケール化。キャラクター（身長約5）を基準に、街・アリーナ・弾を WORLD_SCALE 倍にする。
+-- 街の配置（StageBuilder の座標）はすべてこの倍率で広げる（反射ルート・誘爆の距離の関係は変わらない）
+local WORLD_SCALE = 2
+local ARENA_HALF_WIDTH = 60 * WORLD_SCALE -- 反射壁の内面の X（±）。指示書の初期値 40 → 60 → 巨大スケール化で ×2
+local LAUNCH_DEPTH = 35 * WORLD_SCALE -- 発射ラインから街の手前までの奥行き
+local TOWN_DEPTH = 95 * WORLD_SCALE -- 街エリアの奥行き（Phase 7：80 → 95 → 巨大スケール化で ×2）
+local WALL_HEIGHT = 36 -- 24 → 36（巨大スケール化。×2 にすると遠景が隠れるので ×1.5）
 local WALL_THICKNESS = 2
 local LAUNCH_LINE_Z = 0 -- 発射ラインの Z（判断：原点に置く）
-local ARENA_REAR_MARGIN = 15 -- 発射ラインより手前（+Z 側）の床・壁の長さ
+local ARENA_REAR_MARGIN = 4 -- 発射ラインより手前（+Z 側）のアリーナの床・反射壁の長さ（その手前は広いフィールド Config.Field。Field.FrontGap と同じにする）
 local FLOOR_TOP_Y = 0.5 -- 床の上面（Studio 既定の Baseplate 上面 Y=0 との Z ファイティングを避けるため少し上げる）
 local FLOOR_THICKNESS = 2
 
-local BULLET_RADIUS = 3.75 -- 指示書の初期値 2.5 から 1.5 倍に変更
+local BULLET_RADIUS = 7.5 -- 2.5 → 3.75 → 巨大スケール化で ×2（直径 15＝キャラクターの約3倍の巨大な鉄球）
 local BULLET_HOVER_GAP = 0.5 -- 弾の下端と床の隙間（床との摩擦・接触を避ける）
 
 local Config = {
 	-- ステージ
+	WorldScale = WORLD_SCALE, -- 街の配置・建物の大きさの倍率（StageBuilder が使う）
 	ArenaHalfWidth = ARENA_HALF_WIDTH,
 	LaunchDepth = LAUNCH_DEPTH,
 	TownDepth = TOWN_DEPTH,
@@ -31,15 +35,16 @@ local Config = {
 	BackWallZ = LAUNCH_LINE_Z - LAUNCH_DEPTH - TOWN_DEPTH, -- 奥壁の内面の Z
 
 	-- 照準
-	LaunchHalfWidth = 45, -- 発射位置 X の範囲（±）。アリーナの横幅に合わせて 30 から 1.5 倍に変更
+	LaunchHalfWidth = 45 * WORLD_SCALE, -- 発射位置 X の範囲（±）。アリーナの横幅に合わせる
 	AimAngleMax = 60, -- 度
-	AimSlideSpeed = 40, -- stud/s
+	AimSlideSpeed = 40 * WORLD_SCALE, -- stud/s
+	AimTurnSpeed = 45, -- 度/秒（照準のボタン ↶ ↷ を押している間）
 	TouchAimOffsetPx = 80,
 	FirePendingTimeout = 1.0, -- 発射送信後、サーバーの状態通知が来ないときに再送を許可するまでの秒数
 
 	-- 弾
 	BulletRadius = BULLET_RADIUS,
-	BulletSpeed = 90, -- stud/s
+	BulletSpeed = 145, -- stud/s（巨大スケール化：90 → 145。距離は ×2 なので、飛ぶ時間は少し長くなる）
 	BulletKeepsSpeedOnImpact = true,
 	BulletHoverGap = BULLET_HOVER_GAP,
 	BulletFlightY = FLOOR_TOP_Y + BULLET_HOVER_GAP + BULLET_RADIUS, -- 弾の中心の飛行高さ（固定）
@@ -49,36 +54,37 @@ local Config = {
 	BulletWallLookaheadFrames = 2, -- 壁判定で何フレーム先まで見るか
 	ReflectionMaxIterationsPerStep = 4, -- 1ステップ内で処理する反射の最大回数（角での連続反射用）
 	BulletVisualScale = 1.0, -- クライアントが描く弾の直径（コア直径に対する比。見た目と判定の大きさを一致させる）
-	BulletVisualColor = Color3.fromRGB(255, 200, 60),
+	BulletVisualColor = Color3.fromRGB(48, 48, 56), -- 発射台の玉（黒い鉄球）
+	BulletVisualMaterial = Enum.Material.Metal,
 	BulletVisualEndGrace = 0.3, -- サーバーの弾が消えてから、クライアントの表示を消すまでの猶予（秒。複製の遅れぶん）
 
 	-- 弾の終了
 	MaxReflections = 4,
-	BulletMaxLifetime = 8, -- 秒
-	BulletStallSpeed = 5, -- 実移動速度がこれ未満の状態が続いたら停滞とみなす（stud/s）
+	BulletMaxLifetime = 10, -- 秒（巨大スケール化：8 → 10）
+	BulletStallSpeed = 7, -- 実移動速度がこれ未満の状態が続いたら停滞とみなす（stud/s）
 	BulletStallTime = 0.5, -- 秒
 	BulletRapidReflectWindow = 0.1, -- この秒数内に
 	BulletRapidReflectCount = 3, -- この回数以上反射したら停滞とみなす
 
 	-- 予測線
 	PredictionReflections = 1,
-	PredictionMaxDistance = 400, -- 予測経路の最大長（Spherecast の上限 1024 未満）
+	PredictionMaxDistance = 800, -- 予測経路の最大長（Spherecast の上限 1024 未満）
 
 	-- 弾の衝撃
-	BulletImpactVelocityChange = 50, -- 弾が接触して破壊したパーツに与える速度変化（stud/s）
+	BulletImpactVelocityChange = 70, -- 巨大スケール化：速度は √2 倍（重力は同じなので、飛ぶ高さ・距離が街の大きさに比例する） -- 弾が接触して破壊したパーツに与える速度変化（stud/s）
 	BulletImpactExplosiveRatio = 0.2, -- Explosive に当たったときの速度変化の倍率（導火線の間に爆発範囲の外へ飛ばないように）
 	BulletContactMargin = 0.2, -- 弾の接触判定で、半径に足す余裕（物理で押し離されて重ならないため。実際の形との距離で判定）
 	BulletContactSampleStep = 0.25, -- 1フレームの移動区間を、この間隔（stud）で区切って接触を調べる
 
 	-- 衝撃波
 	ShockwaveMinDelay = 0.15, -- 発射からこの秒数以上たたないと発動できない
-	ShockwaveVelocityChange = 60, -- 基本の速度変化（stud/s）。タグ別係数を掛ける
+	ShockwaveVelocityChange = 85, -- 基本の速度変化（stud/s）。タグ別係数を掛ける
 	ShockwaveUpwardRatio = 0.3, -- 外向きの方向に加える上向き成分の比
 	ShockwaveRadiusByTag = { -- タグごとの効果半径（stud。中心からパーツ表面までの距離で判定）
-		Normal = 14,
-		Fragile = 22,
-		Explosive = 22,
-		HighValue = 24, -- ブラッシュアップ v2：18 → 24（黄金ターゲットが残りにくいように）
+		Normal = 28, -- 巨大スケール化で半径はすべて ×2
+		Fragile = 44,
+		Explosive = 44,
+		HighValue = 48, -- ブラッシュアップ v2：18 → 24（黄金ターゲットが残りにくいように）
 	},
 	ShockwaveForceByTag = { -- 速度変化のタグ別係数（指示書に値がないため暫定）
 		Normal = 1.0,
@@ -93,11 +99,11 @@ local Config = {
 		HighValue = 1.5,
 	},
 	-- 崩落したパーツに属性 ToppleDirection があれば、その向きへ与える水平の速度変化（stud/s。ドミノ倒しのきっかけ）
-	CollapseToppleVelocity = 10,
+	CollapseToppleVelocity = 14,
 
 	-- 爆発
-	ExplosionRadius = 25,
-	ExplosionVelocityChange = 70,
+	ExplosionRadius = 50, -- 巨大スケール化：25 → 50
+	ExplosionVelocityChange = 100,
 	ExplosionFuse = 2.0, -- 秒。弾・崩落・破片で壊れたとき（属性 Fuse があればそれを優先。爆発・衝撃波では ChainFuse）
 	ChainFuse = 0.3, -- 誘爆までの秒数
 
@@ -105,13 +111,13 @@ local Config = {
 	MaxDebris = 150,
 	DebrisLifetime = 4, -- 秒
 	DebrisLogInterval = 1, -- 破片数のログを出す間隔（秒。変化があったときだけ）
-	DebrisImpactSpeed = 20, -- 破片がこの相対速度（stud/s）以上でぶつかったら、相手を壊す（指示書にない追加仕様）
+	DebrisImpactSpeed = 28, -- 破片がこの相対速度（stud/s）以上でぶつかったら、相手を壊す（指示書にない追加仕様）
 
 	-- ショット・セッション
 	MaxShots = 3, -- 1プレイで撃てる回数
 	ResultDisplayTime = 2.0, -- ショット結果を表示してから街をリセットするまでの秒数
-	MaxShotTime = 12, -- 発射からの最大秒数
-	SettleSpeed = 2, -- 破片の速度がこれ以下なら静止とみなす（stud/s）
+	MaxShotTime = 14, -- 発射からの最大秒数（巨大スケール化：12 → 14）
+	SettleSpeed = 2.8, -- 破片の速度がこれ以下なら静止とみなす（stud/s）
 	SettleTime = 1.0, -- 静止がこの秒数続いたらショット終了
 
 	-- スコア（点数の値はすべて指示書の初期値の 10 倍。倍率・秒数は変えていない）
@@ -126,18 +132,19 @@ local Config = {
 	ComboStep = 0.1,
 	ComboMax = 3.0,
 	PhysicsBonus = {
-		DistanceWeight = 20, -- 最大水平距離（stud）あたり
-		HeightWeight = 30, -- 破壊時の高さからの最大上昇（stud）あたり
+		DistanceWeight = 10, -- 巨大スケール化：距離が ×2 になるので、1 stud あたりは半分（点数のバランスを保つ） -- 最大水平距離（stud）あたり
+		HeightWeight = 15, -- 破壊時の高さからの最大上昇（stud）あたり
 		AirWeight = 500, -- 滞空時間（秒）あたり
 		PerPartCap = 3000,
 		PerBuildingCap = 15000,
-		AirborneHeight = 1, -- 下面が床からこの高さ（stud）以上離れている間を滞空とみなす
+		AirborneHeight = 2, -- 下面が床からこの高さ（stud）以上離れている間を滞空とみなす
 	},
 	ScoreDebugLog = true, -- ショット終了時に加点の履歴を Output に出す
 
 	-- 通信
 	RemoteMinInterval = 0.1, -- 秒
 	ScoreSyncInterval = 0.1, -- ショット中の合計スコアをクライアントへ送る最短間隔（秒。変わったときだけ）
+	PopupGatherTime = 0.3, -- 爆発以外の破壊の点数を、建物ごとにこの秒数まとめてから「破壊 +N」として送る（表示だけ）
 
 	-- 演出のためにサーバーがパーツに付ける属性（クライアントはこれを見て演出する）
 	Attributes = {
@@ -147,17 +154,27 @@ local Config = {
 
 	-- カメラ：①照準中（斜め見下ろし）→ ②弾追従（弾の斜め後ろ上空）→ ③街エリアに入ったらパノラマ（少し後ろ上空へ引く）
 	Camera = {
-		AimHeight = 55, -- 床面からの高さ
-		AimBack = 40, -- 発射ラインからの後退距離
-		FollowHeight = 14, -- 弾追従：床面からの高さ
-		FollowBack = 22, -- 弾追従：弾からの後退距離（+Z 方向）
-		FollowLookAhead = 12, -- 弾追従：弾より先（−Z 方向）を見る距離
-		PanoramaHeight = 34, -- ブラッシュアップ v2：45 → 34（街にグッと近づける）
-		PanoramaBack = 38, -- ブラッシュアップ v2：55 → 38
+		-- フィールド（発射台をセットする前）：キャラクターの後ろ上空。街が画面の上側、キャラクターが下側に映る
+		FieldHeight = 24, -- 床面からの高さ
+		FieldBack = 42, -- キャラクターからの後退距離（+Z 方向）
+		FieldLookZ = -80, -- 注視点の Z（街の手前）
+		FieldFollowX = 0.85, -- キャラクターの X をどれだけ追うか（フィールドが広いので大きめ）
+		-- 照準（発射台をセットした後）：低めの斜め後ろから。発射台とキャラクターが下側、街が上側に映る
+		AimHeight = 30, -- 床面からの高さ（55 → 26：キャラクターが小さくならないように）
+		AimBack = 52, -- 発射ラインからの後退距離
+		AimLookZ = -110, -- 注視点の Z
+		AimFollowX = 0.3, -- 発射位置の X をどれだけ追うか
+		FollowHeight = 16, -- 弾追従：床面からの高さ（第3弾：低空で、高いビルを見上げながら突っ込む）
+		FollowBack = 36, -- 弾追従：弾からの後退距離（+Z 方向）
+		FollowLookAhead = 30, -- 弾追従：弾より先（−Z 方向）を見る距離
+		FollowLookUp = 10, -- 弾追従：注視点を弾より上にする（見上げる構図）
+		PanoramaHeight = 22, -- 街に入ったとき：床からの高さ（第3弾：34 → 22。ビルを下から見上げる）
+		PanoramaBack = 48,
+		PanoramaLookUp = 20, -- 街に入ったとき：注視点を床より上にする（見上げる構図）
 		PanoramaFollowX = 0.5, -- パノラマで弾の X をどれだけ追うか（0＝中央固定、1＝完全に追う）
 		PanoramaLookAtTown = 0.5, -- パノラマの注視点を弾から街の中央へ寄せる割合（壁だけが映らないように）
-		OverviewHeight = 70, -- 弾が消えた後の全体表示：床からの高さ
-		OverviewBack = 25, -- 全体表示：街の手前端（TownFrontZ）から手前へ下がる距離
+		OverviewHeight = 130, -- 弾が消えた後の全体表示：床からの高さ
+		OverviewBack = 50, -- 全体表示：街の手前端（TownFrontZ）から手前へ下がる距離
 		-- 衝撃の演出：揺れ（振幅 stud・秒。時間で減衰）と、一瞬のズームイン（FOV を Base → Punch → Base）
 		Impact = {
 			Explosion = { ShakeAmplitude = 2.2, ShakeDuration = 0.7 },
@@ -169,15 +186,182 @@ local Config = {
 		Smooth = 8, -- 補間係数（大きいほど速く追いつく）
 	},
 
-	-- ステージの見た目
+	-- ステージの見た目（Phase 7：アスファルトの道路＋歩道ブロック＋重厚なコンクリート防壁）
+	-- 歩道ブロックの位置・道路標示の位置は StageBuilder の設定テーブル（街の配置と一緒に管理する）
 	ArenaStyle = {
-		FloorColor = Color3.fromRGB(70, 75, 85),
-		WallColor = Color3.fromRGB(90, 140, 200),
-		WallTransparency = 0.4,
-		BackWallColor = Color3.fromRGB(200, 90, 90),
+		-- 地面（アスファルト）
+		FloorColor = Color3.fromRGB(58, 60, 66),
+		FloorMaterial = Enum.Material.Asphalt,
+		-- 歩道ブロック（道路より少し高い。弾の下端 BulletHoverGap より低くして、弾に当たらないようにする）
+		SidewalkHeight = 0.25,
+		SidewalkColor = Color3.fromRGB(196, 194, 188),
+		SidewalkMaterial = Enum.Material.Pavement,
+		CurbColor = Color3.fromRGB(150, 148, 142), -- 縁石（歩道の外周）
+		CurbWidth = 1.2,
+		-- 道路標示（白線・中央線・横断歩道）
+		MarkingThickness = 0.04,
+		MarkingWidth = 0.8,
+		LineColor = Color3.fromRGB(235, 235, 228),
+		CenterLineColor = Color3.fromRGB(250, 200, 60),
+		CenterLineGap = 1.0, -- 2本の中央線の間隔
+		DashLength = 8,
+		DashGap = 8,
+		CrosswalkStripeWidth = 2.4,
+		CrosswalkStripeGap = 2.4,
+		CrosswalkLength = 10,
+		-- 反射壁（コンクリート防壁）：上部に黄色と黒の警戒ストライプ＋発光ライン＋笠木
+		WallColor = Color3.fromRGB(165, 162, 156),
+		WallMaterial = Enum.Material.Concrete,
+		-- 第3弾：街の横にいきなり高いコンクリートの壁があると不自然なので、下だけコンクリート（腰壁）、
+		-- 上は透けるガラス＋支柱にして、外の緑地・海・遠景のビル群が見えるようにする（反射の判定は壁のパーツのまま）
+		WallBaseHeight = 9, -- コンクリートの腰壁の高さ（警戒ストライプと発光ラインはこの上端に付ける）
+		WallGlassColor = Color3.fromRGB(170, 215, 240),
+		WallGlassTransparency = 0.78,
+		WallPostSpacing = 24, -- ガラスの支柱の間隔
+		WallPostWidth = 0.9,
+		WallPostColor = Color3.fromRGB(95, 95, 100),
+		BackWallColor = Color3.fromRGB(150, 140, 138),
+		WallCapColor = Color3.fromRGB(95, 95, 100),
+		WallCapHeight = 0.6,
+		WallCapOverhang = 0.4, -- 笠木が壁の厚みからはみ出す量（両側の合計）
+		StripeHeight = 3.6,
+		StripeTopGap = 2.4, -- 壁の上端から警戒ストライプの上端までの距離
+		StripeYellow = Color3.fromRGB(250, 200, 30),
+		StripeBlack = Color3.fromRGB(25, 25, 28),
+		StripeBarWidth = 1.6, -- 斜めの黒帯の幅
+		StripePeriod = 6, -- 黒帯の間隔
+		StripeAngle = 45, -- 度
+		NeonLineColor = Color3.fromRGB(80, 220, 255),
+		BackWallNeonColor = Color3.fromRGB(255, 70, 60),
+		NeonLineHeight = 0.6,
+		NeonLineTopGap = 0.7, -- 壁の上端から発光ラインの中心までの距離
 		LaunchLineColor = Color3.fromRGB(80, 220, 255),
 		LaunchLineHeight = 0.1,
-		LaunchLineWidth = 0.4,
+		LaunchLineWidth = 0.8,
+	},
+	-- 発射ラインより手前のフィールド（キャラクターが自由に歩ける）
+	Field = {
+		FrontGap = 4, -- 発射ラインからこの距離の位置に、見えない柵を置く（キャラクターは街へ入れない。弾は通り抜ける）
+		HalfWidth = 170, -- フィールドの横幅（±。アリーナの ±120 より広い。ショップや碑を置く場所）
+		Depth = 160, -- 発射ラインからフィールドの手前端までの距離
+		EdgeWallHeight = 3, -- 外周（左右・手前）の低い壁（見える）。その外側に見えない柵
+		BarrierHeight = 30,
+		SpawnZ = 36, -- キャラクターの出現位置
+		SpawnSize = Vector3.new(8, 0.2, 8),
+		SpawnColor = Color3.fromRGB(80, 220, 255),
+		PlazaColor = Color3.fromRGB(176, 168, 156), -- フィールドの床（広場のタイル）
+		PlazaMaterial = Enum.Material.Pavement,
+	},
+	-- 発射台＝巨大スリングショット（台座＋2本の支柱＋ゴム＋玉を包む革）。大砲はステージ2（城）用に取っておく
+	-- クライアントの見た目だけ。玉＝発射位置を革で包み、照準で玉と一緒に動いて向きを変える
+	Launcher = {
+		ForkAhead = 4, -- 玉の中心から、支柱（玉より前）までの距離
+		ProngGap = 2.5, -- 玉の表面から支柱までの横のすき間（玉が支柱の間を通り抜ける）
+		ProngWidth = 2.4,
+		ProngTop = 6, -- 玉の中心より、支柱の上端がどれだけ高いか
+		BaseSize = Vector3.new(0, 1.6, 6), -- 台座（X＝横幅は支柱の間隔から自動、Y＝高さ、Z＝奥行き）
+		BandWidth = 0.9,
+		PouchSize = Vector3.new(0, 0, 2.4), -- 玉を包む革（X・Y は玉の大きさから自動、Z＝厚み）
+		PouchHeightRatio = 0.55, -- 革の高さ（玉の半径に対する割合）。大きいと後ろのカメラから玉が隠れる
+		PouchDrop = 0.45, -- 革の中心を玉の中心からどれだけ下げるか（玉の半径に対する割合）
+		WoodColor = Color3.fromRGB(150, 100, 55),
+		CapColor = Color3.fromRGB(230, 180, 60),
+		BandColor = Color3.fromRGB(200, 50, 45),
+		PouchColor = Color3.fromRGB(95, 60, 35),
+		StandGap = 3.0, -- 革の後ろ端から、キャラクターが立つ位置までの距離
+		SetRange = 12,
+		CancelStepBack = 6, -- ✋でやめたとき、セットできる範囲（SetRange）の外へさらにこれだけ下がる
+		AutoWalkSpeed = 48, -- ▲ボタンで自動で歩くときの速さ（標準は 16。遠くからでも1〜2秒で着く）
+		WalkTimeout = 6, -- ▲ボタンで自動で歩くとき、この秒数で着かなければ立つ位置へ移してセットする -- キャラクターがこの距離（水平）まで近づくと、発射台をセットできる
+		-- 導線：立つ位置の光る輪・キャラクターからの光る線・発射台の上の矢印
+		SpotColor = Color3.fromRGB(255, 220, 60),
+		SpotDiameter = 6,
+		SpotPulse = 0.15,
+		GuideColor = Color3.fromRGB(255, 220, 60),
+		GuideWidth = 0.8,
+		ArrowSize = UDim2.fromOffset(200, 80),
+		ArrowHeight = 26, -- 床からの高さ（巨大な玉より上）
+		ArrowBob = 1.2, -- 上下に揺れる幅
+	},
+	-- ライティング（サーバー起動時に Lighting へ設定する。立体感とネオンの輝きを出す）
+	Lighting = {
+		ClockTime = 16.5, -- 夕方前の少し傾いた日差し（ドラマチックな影）
+		GeographicLatitude = 35,
+		Brightness = 3,
+		ExposureCompensation = 0,
+		Ambient = Color3.fromRGB(80, 78, 90),
+		OutdoorAmbient = Color3.fromRGB(150, 145, 150),
+		EnvironmentDiffuseScale = 0.6,
+		EnvironmentSpecularScale = 0.8,
+		ShadowSoftness = 0.2,
+		-- 明るい部分（ネオン・爆発・黄金ターゲット）だけが光るよう、しきい値を高めにする
+		Bloom = { Intensity = 0.9, Size = 28, Threshold = 1.6 },
+		-- 彩度とコントラストを少し上げて、ポップで鮮やかにする
+		ColorCorrection = { Saturation = 0.25, Contrast = 0.15, Brightness = 0.02, TintColor = Color3.fromRGB(255, 246, 236) },
+		-- 第3弾：遠くのビルや山が霞んで奥行きが出るよう、少し青みのある大気にする
+		Atmosphere = {
+			Density = 0.3,
+			Offset = 0.2,
+			Color = Color3.fromRGB(200, 212, 228),
+			Decay = Color3.fromRGB(110, 130, 165),
+			Glare = 0.2,
+			Haze = 1.6,
+		},
+		-- 青空と雲（Sky は Roblox 標準の雲のある空。Clouds は Terrain に置く動く雲）
+		Sky = {
+			SunAngularSize = 14,
+			MoonAngularSize = 8,
+			CloudCover = 0.55,
+			CloudDensity = 0.55,
+			CloudColor = Color3.fromRGB(255, 255, 255),
+		},
+	},
+	-- 第3弾：壁の外側の遠景（湾岸都市の特設アリーナ）。すべて Anchored・CanCollide/CanQuery/CanTouch=false で、
+	-- 物理・予測線・リセットに関与しない。サーバー起動時に一度だけ作る（Workspace.Scenery）
+	Scenery = {
+		RemoveBaseplate = true, -- プレースの Workspace.Baseplate（灰色のグリッド床）を消す
+		-- 緑地と岸壁：アリーナとフィールドの外周をこの幅で囲む
+		GrassMargin = 45,
+		GrassColor = Color3.fromRGB(96, 160, 70),
+		QuayWidth = 6, -- 岸壁（緑地の外周のコンクリート）
+		QuayColor = Color3.fromRGB(175, 172, 165),
+		LandThickness = 8,
+		TreeCount = 28, -- 緑地に並べる木
+		TreeTrunkColor = Color3.fromRGB(110, 78, 50),
+		TreeLeafColor = Color3.fromRGB(60, 135, 60),
+		-- 海：床面より WaterDrop 下の水面。TileSize 四方のパーツを Tiles × Tiles 並べる
+		WaterDrop = 3,
+		WaterColor = Color3.fromRGB(45, 120, 180),
+		WaterReflectance = 0.2,
+		WaterTileSize = 2048,
+		WaterTiles = 3,
+		-- 遠景のシルエットのビル群（左・右・奥の3か所。近いほど濃い青グレー、遠いほど紫がかった薄い色）
+		Seed = 20261205, -- 配置の乱数の種（毎回同じ街並みになる）
+		CityLandColor = Color3.fromRGB(70, 78, 92),
+		CityNearColor = Color3.fromRGB(72, 82, 108),
+		CityFarColor = Color3.fromRGB(128, 122, 165),
+		CityWindowColor = Color3.fromRGB(255, 225, 150), -- 一部のビルの窓の帯（ネオン）
+		CityWindowChance = 0.35,
+		Cities = {
+			-- 中心（X, Z。アリーナの中心からの相対）・広さ（X, Z）・棟数・高さの範囲
+			{ center = Vector2.new(-520, -60), size = Vector2.new(260, 700), count = 34, minHeight = 40, maxHeight = 200 },
+			{ center = Vector2.new(520, -60), size = Vector2.new(260, 700), count = 34, minHeight = 40, maxHeight = 200 },
+			{ center = Vector2.new(0, -700), size = Vector2.new(1000, 240), count = 46, minHeight = 60, maxHeight = 280 },
+		},
+		BuildingWidth = NumberRange.new(18, 55),
+		-- 遠くの山並み（半分沈めた大きな球）
+		MountainColor = Color3.fromRGB(100, 112, 145),
+		MountainFarColor = Color3.fromRGB(140, 140, 175),
+		Mountains = {
+			-- 中心（X, Z。アリーナの中心からの相対）・直径
+			{ center = Vector2.new(-900, -1300), size = 900 },
+			{ center = Vector2.new(-250, -1450), size = 1100 },
+			{ center = Vector2.new(450, -1350), size = 950 },
+			{ center = Vector2.new(1100, -1200), size = 800 },
+			{ center = Vector2.new(-1400, -500), size = 800 },
+			{ center = Vector2.new(1450, -450), size = 850 },
+		},
+		MountainSink = 0.32, -- 直径に対する、水面より下に沈める中心の深さの割合
 	},
 	-- 街のパーツの既定の見た目（タグ別）
 	TownStyle = {
@@ -192,27 +376,27 @@ local Config = {
 	-- 照準の見た目（ローカル専用パーツ）
 	AimVisual = {
 		LineHeight = 0.2, -- 予測線を床面からどれだけ上に描くか
-		LineWidth = 0.5,
+		LineWidth = 1.0,
 		LineThickness = 0.1,
 		LineColor = Color3.fromRGB(80, 220, 255),
 		LineTransparency = 0.2,
 		MarkerThickness = 0.2,
 		MarkerColor = Color3.fromRGB(255, 255, 255),
 		MarkerTransparency = 0.4,
-		ArrowLength = 7,
-		ArrowHeadLength = 2.5,
+		ArrowLength = 14,
+		ArrowHeadLength = 5,
 		ArrowHeadAngle = 35, -- 度
-		ArrowWidth = 0.6,
+		ArrowWidth = 1.2,
 		ArrowHeightOffset = 0.05, -- 予測線と重ならないよう、矢印を少し上に描く
 		ArrowColor = Color3.fromRGB(255, 200, 60),
 		-- 予測線の到達点マーカー（弾の大きさの光るリング＋中心の光る球）
 		EndMarker = {
 			Color = Color3.fromRGB(255, 240, 120),
 			RingSegments = 24,
-			RingWidth = 0.35,
+			RingWidth = 0.7,
 			RingThickness = 0.15,
 			RingTransparency = 0.05,
-			OrbSize = 1.6,
+			OrbSize = 3,
 			OrbPulse = 0.35, -- 球の大きさの脈動（割合）
 			PulseSpeed = 6, -- rad/s
 		},
@@ -227,7 +411,7 @@ local Config = {
 		ShockwaveGuide = {
 			Color = Color3.fromRGB(120, 220, 255),
 			Segments = 40,
-			RingWidth = 0.5,
+			RingWidth = 1.0,
 			RingThickness = 0.15,
 			RingTransparency = 0.35,
 			FillTransparency = 0.88, -- 円の内側の薄い塗り
@@ -238,6 +422,121 @@ local Config = {
 	-- UI（後からアイコンへ差し替えられるよう、表示はここに集約する）
 	UI = {
 		ScreenGuiName = "DSA_UI",
+		-- 表示する言語："Auto"（端末の Roblox の言語。日本語なら日本語、それ以外は英語）／"ja"／"en"（確認用に固定）
+		Language = "Auto",
+		-- 照準前（発射台をセットする前）は、発射ボタンと同じ位置・大きさでセットボタンになる
+		SetButton = {
+			Text = "▲", -- 🎯 は意味が分かりにくいとの指摘で、発射台へのボタンと同じ記号にする
+			WalkText = "▲", -- 人の絵文字はやめる指示のため記号にする。発射台から遠いとき（押すと自動で歩いて行き、着いたらセットする）
+			Color = Color3.fromRGB(60, 170, 90),
+			TextColor = Color3.fromRGB(255, 255, 255),
+			DisabledTransparency = 0.7,
+		},
+		-- ボタンの下の短い説明（発射・衝撃波・セット・終了）
+		ButtonCaption = {
+			TextSize = 16,
+			Height = 20,
+			Color = Color3.fromRGB(255, 255, 255),
+		},
+		-- 画面中央上部のコメント（何をするかを短く伝える）。sub は操作のヒント
+		Banner = {
+			Position = UDim2.new(0.5, 0, 0, 12), -- 画面上部の中央（何回目は右上へ移した）
+			FlightPosition = UDim2.new(0.5, 0, 0, 160), -- 飛行中（上部のスコア枠＝スコアとコンボの下。枠と重ならない）
+			Size = UDim2.new(0.9, 0, 0, 52),
+			MaxTextSize = 44,
+			SubSize = UDim2.new(0.9, 0, 0, 24),
+			SubMaxTextSize = 20,
+			BounceScale = 1.25,
+			BounceTime = 0.25,
+			DestroyTime = 1.2, -- 発射直後に「壊せ！」を出す秒数（その後は衝撃波の案内）
+			Colors = {
+				Info = Color3.fromRGB(255, 255, 255),
+				Action = Color3.fromRGB(255, 220, 60),
+				Destroy = Color3.fromRGB(255, 70, 50),
+				Shockwave = Color3.fromRGB(120, 220, 255),
+				Best = Color3.fromRGB(255, 210, 60),
+			},
+			SubColor = Color3.fromRGB(235, 240, 250),
+		},
+		-- スコアの上げ方パネル（画面の左。照準前・照準中だけ。1発目の前は開き、その後は見出しを押すと開閉する）
+		ScoreGuide = {
+			Position = UDim2.new(0, 12, 0, 140),
+			Width = 300,
+			MaxWidthScale = 0.45, -- 画面幅に対する上限（スマホ縦でコメントやボタンと重ならないように）
+			TitleHeight = 30,
+			RowHeight = 24,
+			TextSize = 15,
+			TitleTextSize = 17,
+			Rows = { -- アイコン（Labels と同じもの）と文章のキー
+				{ Icon = "💥", Key = "GuideBreak" },
+				{ Icon = "🌊", Key = "GuideShockwave" },
+				{ Icon = "🔗", Key = "GuideCombo" },
+				{ Icon = "🛢️", Key = "GuideChain" },
+				{ Icon = "🌀", Key = "GuidePhysics" },
+				{ Icon = "⭐", Key = "GuideGolden" },
+				{ Icon = "🏆", Key = "GuideBest" },
+			},
+		},
+		-- 表示する文章（日本語と英語）。Locale.get(key) で端末の言語のものを使う
+		Text = {
+			-- 中央上部のコメント
+			GoToLauncher = { ja = "① 発射台へ行こう！", en = "① Go to the launcher!" },
+			SetLauncher = { ja = "② 発射台にセット！", en = "② Set the launcher!" },
+			AimFire = { ja = "③ ねらって発射！", en = "③ Aim and FIRE!" },
+			Destroy = { ja = "壊せ！", en = "DESTROY!" },
+			ShockwaveTap = { ja = "タップで衝撃波！", en = "Tap: SHOCKWAVE!" },
+			ShockwaveClick = { ja = "クリックで衝撃波！", en = "Click: SHOCKWAVE!" },
+			NiceShot = { ja = "ナイス破壊！", en = "Nice destruction!" },
+			NewBest = { ja = "ベスト更新！", en = "NEW BEST!" },
+			FinalResult = { ja = "結果発表！", en = "FINAL RESULT!" },
+			-- 操作のヒント（コメントの下の小さい文字）
+			HintGoal = { ja = "街を壊してハイスコアを狙え！", en = "Smash the town for a high score!" },
+			HintMovePC = { ja = "右下の▲ボタン（またはEキー）で発射台まで歩くよ", en = "Press ▲ (or E) to walk to the launcher" },
+			HintMoveTouch = { ja = "右下の▲ボタンで発射台まで歩くよ", en = "Tap ▲ to walk to the launcher" },
+			HintSetPC = { ja = "右下の▲ボタン（またはEキー）でセット", en = "Press ▲ (or E) to set" },
+			HintSetTouch = { ja = "右下の▲ボタンでセット", en = "Tap ▲ to set" },
+			HintAimPC = { ja = "マウスでねらってクリックで発射（左下のボタン・A/D でも動かせる）・✋でやめる", en = "Aim with the mouse, click to FIRE (or left pad, A/D) · ✋ to cancel" },
+			HintAimTouch = { ja = "左下のボタンで向きと位置 → 🔥で発射・✋でやめる", en = "Left pad: aim → 🔥 FIRE · ✋ to cancel" },
+			HintRetry = { ja = "「もう一度」で再挑戦・右下の✖で閉じる", en = "RETRY to play again · ✖ to close" },
+			-- ボタンの説明
+			BtnSet = { ja = "セット", en = "SET" },
+			BtnGo = { ja = "発射台へ", en = "GO" },
+			BtnTurn = { ja = "向き", en = "AIM" },
+			BtnMove = { ja = "位置", en = "MOVE" },
+			BtnFire = { ja = "発射", en = "FIRE" },
+			BtnShockwave = { ja = "衝撃波", en = "SHOCKWAVE" },
+			BtnEnd = { ja = "ここで終わる", en = "END" }, -- 🏁：プレイを途中で終わらせて結果へ
+			BtnClose = { ja = "閉じる", en = "CLOSE" }, -- ✖：結果のパネルを閉じる（「終了」と紛らわしいので分けた）
+			BtnCancel = { ja = "やめる", en = "CANCEL" },
+			BtnRetry = { ja = "もう一度", en = "RETRY" },
+			-- 結果の内訳
+			RowDestruction = { ja = "破壊", en = "Destroy" },
+			RowChain = { ja = "連鎖", en = "Chain" },
+			RowPhysics = { ja = "吹っ飛び", en = "Physics" },
+			RowTarget = { ja = "ターゲット", en = "Target" },
+			RowTotal = { ja = "合計", en = "Total" },
+			RowVsBest = { ja = "ベスト比", en = "vs Best" },
+			RowNewBest = { ja = "新記録！", en = "New best!" },
+			RowBest = { ja = "ベスト", en = "Best" },
+			RowShot = { ja = "発目", en = "Shot" },
+			-- 発射台の上の矢印
+			LauncherTag = { ja = "発射台", en = "LAUNCHER" },
+			-- 何回目のショットか（{n} は回数）
+			ShotCount = { ja = "{n}回目", en = "Shot {n}" },
+			-- スコアの説明（プレイ中の表示）
+			LiveScoreCaption = { ja = "スコア", en = "SCORE" },
+			ComboWord = { ja = "コンボ", en = "COMBO" },
+			ExplosionWord = { ja = "爆発", en = "BOOM" },
+			-- スコアの上げ方（照準前・照準中の左のパネル）。{golden}・{comboMax} は数値に置き換える
+			GuideTitle = { ja = "スコアの上げ方", en = "How to score" },
+			GuideBreak = { ja = "壊すほど加点（大きい物ほど高い）", en = "Break things for points" },
+			GuideShockwave = { ja = "飛行中にもう1回押すと衝撃波（1発に1回）", en = "Press again mid-flight for a SHOCKWAVE (once per shot)" },
+			GuideCombo = { ja = "続けて壊すとコンボ倍率UP（最大×{comboMax}）", en = "Quick breaks raise the combo (up to ×{comboMax})" },
+			GuideChain = { ja = "爆発物の誘爆で連鎖ボーナス", en = "Chain explosions for a bonus" },
+			GuidePhysics = { ja = "高く遠く吹っ飛ばすとボーナス", en = "Send debris flying for a bonus" },
+			GuideGolden = { ja = "黄金トロフィーで +{golden}", en = "Golden trophy: +{golden}" },
+			GuideBest = { ja = "3発のうちベストが記録", en = "Your best of 3 shots counts" },
+		},
 		FireButton = {
 			Text = "🔥",
 			Size = UDim2.fromOffset(96, 96),
@@ -261,15 +560,22 @@ local Config = {
 		Popup = {
 			ComboIcon = "🔗",
 			ExplosionIcon = "💥",
-			ComboPosition = UDim2.new(0.5, 0, 0, 126), -- リアルタイムスコアの下
-			ComboSize = UDim2.fromOffset(220, 56),
+			ComboSize = UDim2.fromOffset(300, 56),
 			ComboColor = Color3.fromRGB(255, 210, 60),
 			ComboHoldTime = 1.0, -- 最後の更新からこの秒数で消える
 			BounceScale = 1.4, -- 更新時に一瞬この大きさから戻る
 			BounceTime = 0.25,
 			PointsColor = Color3.fromRGB(255, 170, 60),
+			-- 加点ポップアップ（壊した・爆発した場所の真上の3D空間に出し、上へ浮かびながら消える）
+			-- 爆発 💥 爆発 +N ／ 爆発以外の破壊（建物ごとにまとめる）🔨 破壊 +N ／ 黄金ターゲット ⭐ ターゲット +N
+			DestroyIcon = "🔨",
+			TargetIcon = "⭐",
+			DestroyColor = Color3.fromRGB(255, 255, 255),
+			TargetColor = Color3.fromRGB(255, 215, 60),
+			DestroySize = UDim2.fromOffset(200, 48),
+			TargetSize = UDim2.fromOffset(320, 80),
 			PointsSize = UDim2.fromOffset(240, 60),
-			PointsRise = 6, -- stud（上へ浮かぶ量）
+			PointsRise = 14, -- stud（上へ浮かぶ量）
 			PointsTime = 1.2, -- 秒
 		},
 		-- 表示ラベル（文章に頼らない。後からアイコン画像へ差し替えられるよう、ここに集約）
@@ -295,10 +601,16 @@ local Config = {
 			Minus = Color3.fromRGB(240, 110, 100),
 			Best = Color3.fromRGB(255, 210, 60),
 		},
-		-- ショット中（InFlight〜Settling）の特大リアルタイムスコア（残り弾の下）
+		-- ショット中（InFlight〜Settling）の特大リアルタイムスコア（画面上部の中央）
+		-- 画面上部中央のスコア枠（縦並びで固定）：「スコア 12,345」→ その下に「🔗 コンボ ×1.7」。
+		-- 他のコメントやポップアップはこの枠の外に出す（バナーは Banner.FlightPosition、加点は3D空間）
+		ScoreZone = {
+			Position = UDim2.new(0.5, 0, 0, 8),
+			Gap = 2,
+		},
 		LiveScore = {
-			Position = UDim2.new(0.5, 0, 0, 44),
-			Size = UDim2.fromOffset(420, 80),
+			CaptionTextSize = 24, -- 数字の前の小さい「スコア」の文字
+			Size = UDim2.fromOffset(520, 80),
 			TextSize = 64,
 			CountUpRate = 10, -- 表示値が目標値へ近づく速さ（1/秒。大きいほど速い）
 			BounceScale = 1.35, -- 加点時に「ボンッ」と弾む大きさ
@@ -312,16 +624,34 @@ local Config = {
 			},
 			GlowColor = Color3.fromRGB(255, 80, 40),
 		},
-		-- 残り弾（画面上部の中央）
+		-- 何回目のショットか（「1回目」など。画面の右上。中央上部のコメントの邪魔にならないように）
 		ShotsLeft = {
-			Size = UDim2.fromOffset(150, 36),
-			Position = UDim2.new(0.5, 0, 0, 8),
-			AnchorPoint = Vector2.new(0.5, 0),
+			Size = UDim2.fromOffset(130, 34),
+			Position = UDim2.new(1, -16, 0, 8),
+			AnchorPoint = Vector2.new(1, 0),
+		},
+		-- 音の ON/OFF（右上、何回目の下。いつでも押せる。PC は M キーでも切り替え）
+		MuteButton = {
+			Size = UDim2.fromOffset(44, 44),
+			Position = UDim2.new(1, -16, 0, 50),
+			AnchorPoint = Vector2.new(1, 0),
+			Color = Color3.fromRGB(40, 50, 70),
+			Transparency = 0.2,
+			OnText = "🔊",
+			OffText = "🔇",
 		},
 		-- 途中終了ボタン（発射ボタンの上。1発以上撃った後の照準中だけ表示）
+		-- セットをやめる（発射ボタンの左。セット中だけ表示）
+		CancelSetButton = {
+			Text = "✋",
+			Size = UDim2.fromOffset(60, 60),
+			Position = UDim2.new(1, -140, 1, -42),
+			AnchorPoint = Vector2.new(1, 1),
+			Color = Color3.fromRGB(70, 80, 100),
+		},
 		EndPlayButton = {
 			Size = UDim2.fromOffset(60, 60),
-			Position = UDim2.new(1, -42, 1, -136),
+			Position = UDim2.new(1, -42, 1, -150), -- 発射ボタンの説明と重ならないように -136 → -150
 			AnchorPoint = Vector2.new(1, 1),
 			Color = Color3.fromRGB(70, 80, 100),
 		},
@@ -340,14 +670,35 @@ local Config = {
 			Height = 56,
 			Color = Color3.fromRGB(60, 170, 90),
 		},
-		AimSlider = {
-			Size = UDim2.new(0.5, -40, 0, 40),
-			Position = UDim2.new(0, 24, 1, -24),
+		-- プレイ終了中の右下のメインボタン：まず「終了」（結果を閉じてフィールドへ）、閉じた後は「もう一度」
+		FinishMainButton = {
+			Text = "✖",
+			Color = Color3.fromRGB(110, 115, 130),
+			TextColor = Color3.fromRGB(255, 255, 255),
+			DisabledTransparency = 0.7,
+		},
+		RetryMainButton = {
+			Text = "🔁",
+			Color = Color3.fromRGB(60, 170, 90),
+			TextColor = Color3.fromRGB(255, 255, 255),
+			DisabledTransparency = 0.7,
+		},
+		-- 照準のボタン（画面の左下。押している間、向きを回す・位置を動かす。スマホでもPCでも使える）
+		-- 上の段：↶ 向き ↷　下の段：◀ 位置 ▶
+		AimPad = {
+			Position = UDim2.new(0, 20, 1, -20),
 			AnchorPoint = Vector2.new(0, 1),
-			TrackColor = Color3.fromRGB(40, 40, 50),
-			TrackTransparency = 0.3,
-			KnobWidth = 40,
-			KnobColor = Color3.fromRGB(80, 220, 255),
+			ButtonSize = 72,
+			Gap = 10,
+			CaptionWidth = 56, -- 左右のボタンの間の説明（向き・位置）の幅
+			TurnLeftText = "↩️", -- ↶↷ はゲームのフォントに無く □ になるため絵文字を使う
+			TurnRightText = "↪️",
+			MoveLeftText = "◀",
+			MoveRightText = "▶",
+			Color = Color3.fromRGB(40, 50, 70),
+			PressedColor = Color3.fromRGB(80, 220, 255),
+			Transparency = 0.15,
+			TextColor = Color3.fromRGB(255, 255, 255),
 		},
 	},
 
@@ -387,24 +738,41 @@ local Config = {
 		},
 		-- 弾：光の尾（Trail）・火花・周囲を照らす光
 		Bullet = {
+			-- スリングショットの玉：白から水色の光の尾
 			TrailColorStart = Color3.fromRGB(255, 255, 255),
 			TrailColorEnd = Color3.fromRGB(80, 200, 255),
 			TrailLifetime = 0.3, -- 秒
-			TrailWidth = 6, -- stud（弾の直径 7.5 より少し細い）
+			TrailWidth = 12, -- stud（弾の直径 15 より少し細い）
 			SparkRate = 60, -- 個/秒
-			SparkColor = Color3.fromRGB(150, 230, 255),
-			SparkSize = 0.8,
+			SparkColor = Color3.fromRGB(170, 230, 255),
+			SparkSize = 1.4,
 			SparkLifetime = NumberRange.new(0.2, 0.4),
 			SparkSpeed = NumberRange.new(6, 14),
-			LightColor = Color3.fromRGB(120, 210, 255),
-			LightRange = 18,
+			LightColor = Color3.fromRGB(150, 220, 255),
+			LightRange = 32,
 			LightBrightness = 3,
+		},
+		-- 発射台（スリングショット）の発射：支柱の間の白い閃光・前へ飛ぶ空気の筋（Fire〜）・足元の土ぼこり（Smoke〜）
+		Muzzle = {
+			FlashColor = Color3.fromRGB(230, 245, 255),
+			FlashSize = 9,
+			FlashTime = 0.15,
+			FireParticles = 30,
+			FireColor = Color3.fromRGB(200, 240, 255),
+			FireSpeed = NumberRange.new(15, 35),
+			FireLifetime = NumberRange.new(0.15, 0.35),
+			SmokeParticles = 18,
+			SmokeColor = Color3.fromRGB(205, 190, 165),
+			SmokeSize = NumberRange.new(5, 14),
+			SmokeSpeed = NumberRange.new(5, 12),
+			SmokeLifetime = NumberRange.new(0.8, 1.5),
+			Cleanup = 2,
 		},
 		-- 壁反射：光の波紋（壁に沿って広がる円盤）＋火花
 		WallHit = {
 			Color = Color3.fromRGB(150, 230, 255),
-			RippleStartSize = 3,
-			RippleEndSize = 16,
+			RippleStartSize = 6,
+			RippleEndSize = 30,
 			RippleTime = 0.35,
 			RippleThickness = 0.3,
 			Sparks = 30,
@@ -436,7 +804,7 @@ local Config = {
 			CoreTime = 0.18,
 			SmokeParticles = 40,
 			SmokeColor = Color3.fromRGB(40, 38, 36),
-			SmokeSize = NumberRange.new(6, 14),
+			SmokeSize = NumberRange.new(10, 24),
 			SmokeLifetime = NumberRange.new(1.5, 2.5),
 			SmokeSpeedScale = NumberRange.new(0.3, 0.8), -- 爆発半径に掛ける（stud/s）
 			EmberParticles = 80,
@@ -444,7 +812,7 @@ local Config = {
 			EmberSize = 0.8,
 			EmberLifetime = NumberRange.new(0.6, 1.4),
 			EmberSpeedScale = NumberRange.new(1.0, 2.2),
-			LightColor = Color3.fromRGB(255, 170, 80),
+			LightColor = Color3.fromRGB(150, 220, 255),
 			LightBrightness = 12,
 			LightRangeScale = 2.5, -- 爆発半径に掛ける
 			LightTime = 0.4,
@@ -463,7 +831,7 @@ local Config = {
 			RingStartTransparency = 0.1,
 			-- 中心の閃光
 			FlashColor = Color3.fromRGB(230, 250, 255),
-			FlashSize = 6,
+			FlashSize = 10,
 			FlashTime = 0.2,
 			-- 粒子
 			Particles = 50,
@@ -479,7 +847,7 @@ local Config = {
 			-- 地面を這う砂煙
 			DustParticles = 60,
 			DustColor = Color3.fromRGB(200, 185, 160),
-			DustSize = NumberRange.new(3, 7),
+			DustSize = NumberRange.new(5, 12),
 			DustLifetime = NumberRange.new(0.6, 1.2),
 			DustSpeedScale = NumberRange.new(1.2, 2.0), -- 効果半径に掛ける（stud/s）
 			Cleanup = 1.5,
@@ -507,6 +875,7 @@ local Config = {
 	-- 読み込みに失敗した音は、起動時に Output へ警告を出す（再生されないだけで、ゲームは止まらない）
 	Sounds = {
 		PoolSize = 4, -- 種類ごとに同時に鳴らせる数（超えたら一番古いものを鳴らし直す）
+		MasterVolume = 0.5, -- 全体の音量（すべての効果音に掛かる。うるさいとの指摘で 1 → 0.5）
 		Launch = { Id = "rbxasset://sounds/Rocket shot.wav", Volume = 0.7, PlaybackSpeed = 1.0, MinInterval = 0.05 },
 		Reflect = { Id = "rbxasset://sounds/electronicpingshort.wav", Volume = 0.8, PlaybackSpeed = 1.0, MinInterval = 0.03 },
 		Shockwave = { Id = "rbxasset://sounds/collide.wav", Volume = 1.0, PlaybackSpeed = 0.55, MinInterval = 0.1 },
@@ -514,7 +883,7 @@ local Config = {
 		BuildingBreak = { Id = "rbxasset://sounds/collide.wav", Volume = 0.5, PlaybackSpeed = 0.8, MinInterval = 0.08 },
 		Explosion = { Id = "rbxasset://sounds/collide.wav", Volume = 1.0, PlaybackSpeed = 0.75, MinInterval = 0.05 },
 		TargetHit = { Id = "rbxasset://sounds/electronicpingshort.wav", Volume = 1.0, PlaybackSpeed = 1.6, MinInterval = 0.1 },
-		ScoreTick = { Id = "rbxasset://sounds/clickfast.wav", Volume = 0.35, PlaybackSpeed = 1.2, MinInterval = 0.06 },
+		ScoreTick = { Id = "rbxasset://sounds/clickfast.wav", Volume = 0.15, PlaybackSpeed = 1.2, MinInterval = 0.3 }, -- 0.06 秒間隔では1発で約100回鳴ってうるさかった
 		HighScore = { Id = "rbxasset://sounds/victory.wav", Volume = 0.8, PlaybackSpeed = 1.0, MinInterval = 0.5 },
 		ReflectPitchStep = 0.15, -- 反射のたびに上げるピッチ（1.0 → 1.15 → 1.3 → 1.45）
 		ReflectPitchMax = 2.0,
