@@ -21,6 +21,7 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config"))
 
 local SoundController = require(script.Parent.SoundController)
+local ArenaClient = require(script.Parent.ArenaClient)
 
 local FX = Config.Effects
 local ATTR = Config.Attributes
@@ -283,8 +284,9 @@ end
 -- 壁反射：壁面に光の波紋＋火花、反射音（count 回目の反射でピッチを上げる）
 function EffectsController.wallHit(center: Vector3, count: number)
 	local spec = FX.WallHit
-	local side = if center.X >= 0 then 1 else -1
-	local wallX = side * (Config.ArenaHalfWidth - 0.2)
+	local ox = ArenaClient.origin().X -- 自分のアリーナの中心
+	local side = if center.X - ox >= 0 then 1 else -1
+	local wallX = ox + side * (Config.ArenaHalfWidth - 0.2)
 	local pos = Vector3.new(wallX, center.Y, center.Z)
 
 	-- Cylinder の軸は X：そのまま置くと壁（YZ 平面）に沿った円盤になる
@@ -580,7 +582,8 @@ local function updateShells()
 end
 
 local function watchPart(inst: Instance)
-	if not inst:IsA("BasePart") or watched[inst] then
+	-- 自分のアリーナの街だけ（他のプレイヤーの破壊の演出・音は出さない）
+	if not inst:IsA("BasePart") or watched[inst] or not ArenaClient.isMine(inst) then
 		return
 	end
 	local part = inst

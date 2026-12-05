@@ -28,7 +28,16 @@ local GameServer = {}
 local sessions: { [Player]: PlayerSession } = {}
 local trackers: { [Player]: ScoreTracker.ScoreTracker } = {} -- 現在のショットのスコア
 local remotes: Remotes? = nil
-local townDirty = false -- 発射後、まだ街をリセットしていない
+
+-- Phase 7：プレイヤーごとの専用アリーナ（スロット・街・破壊の管理）
+type PlayerArena = {
+	slot: number, -- 0 始まり。原点 X = slot × ArenaSpacingX
+	ctx: StageBuilder.ArenaContext,
+	dm: DestructionManager.Manager,
+	townDirty: boolean, -- 発射後、まだ街をリセットしていない
+}
+local arenas: { [Player]: PlayerArena } = {}
+local usedSlots: { [number]: Player } = {}
 
 -- Config から ScoreTracker の引数を作る（ScoreTracker は Config に依存しない純 Luau）
 local SCORE_PARAMS: ScoreTracker.Params = {
@@ -72,13 +81,17 @@ local function setState(player: Player, session: PlayerSession, state: SessionSt
 	end
 end
 
--- 弾・追跡情報を破棄してから、街をテンプレートから戻す
-local function resetStage()
-	BulletService.clearAll()
-	DestructionManager.setScoreTracker(nil)
-	DestructionManager.clear()
-	StageBuilder.resetTown()
-	townDirty = false
+-- 弾・追跡情報を破棄してから、街をテンプレートから戻す（そのプレイヤーのアリーナだけ）
+local function resetStage(player: Player)
+	local pa = arenas[player]
+	if not pa then
+		return
+	end
+	BulletService.clear(player)
+	pa.dm.setScoreTracker(nil)
+	pa.dm.clear()
+	StageBuilder.resetTown(pa.ctx)
+	pa.townDirty = false
 end
 
 local function resetPlay(session: PlayerSession)
@@ -94,12 +107,13 @@ end
 
 -- プレイ終了：Finished にして PlayResult を送る
 local function finishPlay(player: Player, session: PlayerSession, endedEarly: boolean)
+	local pa = arenas[player]
 	-- 最終リザルトの裏で街が空にならないよう、新品の街を置いた状態で Finished にする
 	-- （通常は直前の resetStage で復元済み。未リセット・街がない場合の保険）
-	if townDirty or not StageBuilder.getTown() then
-		resetStage()
+	if pa and (pa.townDirty or not StageBuilder.getTown(pa.ctx)) then
+		resetStage(player)
 	end
-	local town = StageBuilder.getTown()
+	local town = if pa then StageBuilder.getTown(pa.ctx) else nil
 	print(`[GameServer] result background town: {if town then #town:GetDescendants() else 0} instances`)
 	setState(player, session, "Finished")
 	local result: Types.PlayResult = {
@@ -130,8 +144,9 @@ local function onStart(player: Player)
 	end
 	-- 新しいセッション。リセット済みの街で即 Aiming（ロード画面なし）
 	resetPlay(session)
-	if townDirty then
-		resetStage()
+	local pa = arenas[player]
+	if pa and pa.townDirty then
+		resetStage(player)
 	end
 	setState(player, session, "Aiming")
 end
@@ -150,8 +165,11 @@ end
 local function endShot(player: Player, session: PlayerSession, reason: string)
 	print(`[GameServer] shot ended: {reason} ({string.format("%.2f", os.clock() - session.shotStartedAt)}s)`)
 	BulletService.clear(player) -- MaxShotTime で終わった場合は弾が残っている
-	DestructionManager.finalizeAll()
-	DestructionManager.setScoreTracker(nil) -- これ以降の破壊は加点しない
+	local pa = arenas[player]
+	if pa then
+		pa.dm.finalizeAll()
+		pa.dm.setScoreTracker(nil) -- これ以降の破壊は加点しない
+	end
 
 	local tracker = trackers[player]
 	trackers[player] = nil
@@ -193,7 +211,7 @@ local function endShot(player: Player, session: PlayerSession, reason: string)
 		if not s or s.state ~= "ShotResult" or s.shotId ~= shotId then
 			return
 		end
-		resetStage()
+		resetStage(player)
 		if s.shotsFired >= Config.MaxShots then
 			finishPlay(player, s, false)
 		else
@@ -209,7 +227,8 @@ local function updateShots(dt: number)
 			if os.clock() - session.shotStartedAt >= Config.MaxShotTime then
 				endShot(player, session, "MaxShotTime")
 			elseif session.bulletEnded then
-				if DestructionManager.isSettled() then
+				local pa = arenas[player]
+				if not pa or pa.dm.isSettled() then
 					session.settledFor += dt
 				else
 					session.settledFor = 0
@@ -260,6 +279,11 @@ local function onFire(player: Player, x: unknown, angle: unknown)
 		reject(player, "Fire", `angle out of range ({angle})`)
 		return
 	end
+	local pa = arenas[player]
+	if not pa then
+		reject(player, "Fire", "no arena")
+		return
+	end
 
 	session.shotsFired += 1
 	print(`[GameServer] Fire accepted from {player.Name}: shot {session.shotsFired}/{Config.MaxShots} x={x} angle={angle}`)
@@ -269,11 +293,11 @@ local function onFire(player: Player, x: unknown, angle: unknown)
 	session.bulletEnded = false
 	session.settledFor = 0
 	session.shockwaveUsed = false
-	townDirty = true
+	pa.townDirty = true
 
 	local tracker = ScoreTracker.new(SCORE_PARAMS)
 	trackers[player] = tracker
-	DestructionManager.setScoreTracker(tracker)
+	pa.dm.setScoreTracker(tracker)
 
 	setState(player, session, "InFlight")
 	BulletService.fire(player, x, angle, function(_reason)
@@ -313,7 +337,10 @@ local function onShockwave(player: Player)
 
 	session.shockwaveUsed = true
 	print(`[GameServer] Shockwave accepted from {player.Name} at {string.format("%.2f", elapsed)}s`)
-	DestructionManager.shockwave(center)
+	local pa = arenas[player]
+	if pa then
+		pa.dm.shockwave(center)
+	end
 end
 
 -- 途中終了：Aiming かつ1発以上撃った後だけ受け付け、即 Finished
@@ -356,6 +383,104 @@ local function addPlayer(player: Player)
 	}
 end
 
+-- 空いているスロット（0 始まり）。なければ nil
+local function findFreeSlot(): number?
+	for slot = 0, Config.MaxPlayersPerServer - 1 do
+		if usedSlots[slot] == nil then
+			return slot
+		end
+	end
+	return nil
+end
+
+-- キャラクターを自分のアリーナのフィールドへ出す。倒れたら RespawnTime 後に出し直す（CharacterAutoLoads は使わない。
+-- 自動の出現はアリーナができる前に起きることがあり、出現位置も選べないため）
+local function watchCharacter(player: Player)
+	player.CharacterAdded:Connect(function(character: Model)
+		-- 出現直後は位置がまだ確定していないことがあるので、少し待ってから移す
+		character:WaitForChild("HumanoidRootPart", 5)
+		task.wait()
+		local pa = arenas[player]
+		if pa and character.Parent then
+			StageBuilder.placeCharacterInField(pa.ctx, character)
+		end
+		local humanoid = character:FindFirstChildOfClass("Humanoid")
+		if humanoid then
+			humanoid.Died:Connect(function()
+				task.delay(Players.RespawnTime, function()
+					if arenas[player] and player.Parent and player.Character == character then
+						player:LoadCharacter()
+					end
+				end)
+			end)
+		end
+	end)
+end
+
+-- 参加：スロット → 専用アリーナ → 破壊の管理 → 弾の登録 → 原点をクライアントへ（属性）→ キャラクター
+local function addArena(player: Player): boolean
+	if arenas[player] then
+		return true
+	end
+	local slot = findFreeSlot()
+	if not slot then
+		warn(`[GameServer] no free arena slot for {player.Name} (max {Config.MaxPlayersPerServer})`)
+		player:Kick("このサーバーは満員です。別のサーバーで遊んでください。")
+		return false
+	end
+	usedSlots[slot] = player
+	local origin = Vector3.new(slot * Config.ArenaSpacingX, 0, 0)
+	local ctx = StageBuilder.createArena(player, origin)
+	local r = remotes
+	assert(r, "GameServer.addArena called before init")
+	local dm = DestructionManager.new({
+		owner = player,
+		effectRemote = r.Effect,
+		popupRemote = r.ScorePopup,
+		getTown = function(): Instance?
+			return StageBuilder.getTown(ctx)
+		end,
+		getWelds = function(part: BasePart): { WeldConstraint }
+			return StageBuilder.getWelds(ctx, part)
+		end,
+		getBullets = function(): Instance?
+			return ctx.bullets
+		end,
+	})
+	arenas[player] = { slot = slot, ctx = ctx, dm = dm, townDirty = false }
+	BulletService.registerArena(player, origin, ctx.walls, ctx.bullets)
+
+	player:SetAttribute("ArenaName", ctx.folder.Name)
+	player:SetAttribute("ArenaOrigin", origin) -- クライアントは、これが入ってから照準・カメラを始める
+	local spawn = ctx.spawn
+	if spawn then
+		player.RespawnLocation = spawn
+	end
+	print(`[GameServer] {player.Name} -> slot {slot} origin X={origin.X}`)
+
+	watchCharacter(player)
+	task.spawn(function()
+		player:LoadCharacter()
+	end)
+	return true
+end
+
+local function removePlayer(player: Player)
+	sessions[player] = nil
+	trackers[player] = nil
+	local pa = arenas[player]
+	arenas[player] = nil
+	BulletService.unregisterArena(player)
+	if pa then
+		pa.dm.destroy()
+		StageBuilder.destroyArena(pa.ctx)
+		if usedSlots[pa.slot] == player then
+			usedSlots[pa.slot] = nil
+		end
+		print(`[GameServer] {player.Name} left: slot {pa.slot} freed`)
+	end
+end
+
 function GameServer.init(r: Remotes)
 	remotes = r
 
@@ -375,18 +500,16 @@ function GameServer.init(r: Remotes)
 
 	RunService.Heartbeat:Connect(updateShots)
 
-	Players.PlayerAdded:Connect(addPlayer)
-	for _, player in Players:GetPlayers() do
-		addPlayer(player)
-	end
-	Players.PlayerRemoving:Connect(function(player: Player)
-		BulletService.clear(player)
-		if trackers[player] then
-			DestructionManager.setScoreTracker(nil)
-			trackers[player] = nil
+	local function onPlayerAdded(player: Player)
+		if addArena(player) then
+			addPlayer(player)
 		end
-		sessions[player] = nil
-	end)
+	end
+	Players.PlayerAdded:Connect(onPlayerAdded)
+	for _, player in Players:GetPlayers() do
+		task.spawn(onPlayerAdded, player)
+	end
+	Players.PlayerRemoving:Connect(removePlayer)
 end
 
 return GameServer

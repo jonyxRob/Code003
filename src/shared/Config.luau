@@ -34,6 +34,12 @@ local Config = {
 	TownFrontZ = LAUNCH_LINE_Z - LAUNCH_DEPTH, -- 街の手前端
 	BackWallZ = LAUNCH_LINE_Z - LAUNCH_DEPTH - TOWN_DEPTH, -- 奥壁の内面の Z
 
+	-- Phase 7：複数プレイヤーの同居（マルチインスタンス化）。プレイヤーごとに専用のアリーナを X 方向に並べる。
+	-- 座標はすべて「アリーナの原点（ArenaOrigin）＋ローカル座標」。ローカル座標は従来の値のまま
+	-- 間隔：遠景（山並み）が中心から約 ±1,900 まで広がるため 4000（指示書の 1000 では隣の遠景・海が重なる）
+	ArenaSpacingX = 4000,
+	MaxPlayersPerServer = 6, -- 空きスロットがないときは参加を断る（公開時はゲーム設定のサーバーの最大人数もこの値にそろえる）
+
 	-- 照準
 	LaunchHalfWidth = 45 * WORLD_SCALE, -- 発射位置 X の範囲（±）。アリーナの横幅に合わせる
 	AimAngleMax = 60, -- 度
@@ -334,7 +340,8 @@ local Config = {
 		WaterColor = Color3.fromRGB(45, 120, 180),
 		WaterReflectance = 0.2,
 		WaterTileSize = 2048,
-		WaterTiles = 3,
+		WaterTiles = 3, -- Z 方向の枚数（タイルは WaterTileSize 四方）
+		WaterTilesX = 2, -- X 方向の枚数。幅は ArenaSpacingX ちょうど（隣のアリーナの海と重ならない）
 		-- 遠景のシルエットのビル群（左・右・奥の3か所。近いほど濃い青グレー、遠いほど紫がかった薄い色）
 		Seed = 20261205, -- 配置の乱数の種（毎回同じ街並みになる）
 		CityLandColor = Color3.fromRGB(70, 78, 92),
@@ -576,6 +583,9 @@ local Config = {
 			TargetSize = UDim2.fromOffset(320, 80),
 			PointsSize = UDim2.fromOffset(240, 60),
 			PointsRise = 14, -- stud（上へ浮かぶ量）
+			-- Phase 7：3D ポップアップの見え方。全体表示（街の手前の上空）からでも読めて、遠すぎるものは出さない
+			MaxDistance = 650, -- stud（カメラからこれより遠いポップアップは表示しない）
+			StartOffset = Vector3.new(0, 8, 0), -- 壊した点の少し上から出す（破片・建物に埋もれないように）
 			PointsTime = 1.2, -- 秒
 		},
 		-- 表示ラベル（文章に頼らない。後からアイコン画像へ差し替えられるよう、ここに集約）
@@ -607,6 +617,15 @@ local Config = {
 		ScoreZone = {
 			Position = UDim2.new(0.5, 0, 0, 8),
 			Gap = 2,
+			-- Phase 7：背景の半透明の暗いパネル（明るい空・街の上でも数字が読めるように）
+			BackColor = Color3.fromRGB(15, 20, 30),
+			BackTransparency = 0.35,
+			CornerRadius = 14,
+			StrokeColor = Color3.fromRGB(255, 255, 255),
+			StrokeThickness = 1.5,
+			StrokeTransparency = 0.7,
+			PaddingX = 18,
+			PaddingY = 4,
 		},
 		LiveScore = {
 			CaptionTextSize = 24, -- 数字の前の小さい「スコア」の文字
@@ -685,6 +704,20 @@ local Config = {
 		},
 		-- 照準のボタン（画面の左下。押している間、向きを回す・位置を動かす。スマホでもPCでも使える）
 		-- 上の段：↶ 向き ↷　下の段：◀ 位置 ▶
+		-- Phase 7：画面サイズへの対応（スマホ横・スマホ縦・タブレット・PC）。
+		-- 画面がこの基準より小さいときだけ縮める（縦・横の比の小さいほう）。ボタンは指で押せる大きさ以上に保つ
+		Responsive = {
+			ReferenceSize = Vector2.new(1000, 600),
+			MinPanelScale = 0.6, -- スコア枠・スコアの上げ方・結果パネルなど（文字の読める下限）
+			MinButtonScale = 0.75, -- 発射・衝撃波（96→72）・照準のボタン（72→54）。指で押せる 44 以上を保つ
+			CompactHeight = 500, -- 画面の高さがこれ未満（スマホ横）か縦向きなら、スコアの上げ方は閉じた状態から
+			PortraitTopInset = 76, -- 縦向き：右上（何回目・音）の下から、上部のコメント・スコア枠を並べる（幅が狭く横に並べると重なる）
+			PortraitGuideY = 104, -- 縦向きのスコアの上げ方の位置（PortraitTopInset からの距離。上部のコメントの下）
+			PortraitGuideWidthScale = 0.92,
+			PortraitStackGap = 34, -- 縦向き：右下のボタンを縦に積む間隔（ボタンの下の説明の分）
+			ResultMaxHeightScale = 0.86, -- 結果パネルが画面の高さのこの割合に収まるよう縮める
+			CompactResultTop = 96, -- 低い画面（スマホ横）では結果パネルの上端をここに置く（上部のコメントとヒントの下）
+		},
 		AimPad = {
 			Position = UDim2.new(0, 20, 1, -20),
 			AnchorPoint = Vector2.new(0, 1),

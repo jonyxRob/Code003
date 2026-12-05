@@ -5,7 +5,6 @@
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local UserInputService = game:GetService("UserInputService")
-local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config"))
@@ -17,6 +16,7 @@ local LauncherController = require(script.LauncherController)
 local EffectsController = require(script.EffectsController)
 local SoundController = require(script.SoundController)
 local UIController = require(script.UIController)
+local ArenaClient = require(script.ArenaClient)
 
 local remoteFolder = ReplicatedStorage:WaitForChild("Remotes")
 local startRemote = remoteFolder:WaitForChild(Config.RemoteNames.Start) :: RemoteEvent
@@ -29,8 +29,8 @@ local playResultRemote = remoteFolder:WaitForChild(Config.RemoteNames.PlayResult
 local endPlayRemote = remoteFolder:WaitForChild(Config.RemoteNames.EndPlay) :: RemoteEvent
 local scorePopupRemote = remoteFolder:WaitForChild(Config.RemoteNames.ScorePopup) :: RemoteEvent
 
--- アリーナ（反射壁）が届いてから照準を始める
-Workspace:WaitForChild("Arena")
+-- 自分専用のアリーナ（原点の属性・反射壁・弾の入れ物）が届いてから照準・演出を始める（Phase 7：マルチインスタンス化）
+ArenaClient.wait()
 
 SoundController.init()
 EffectsController.init()

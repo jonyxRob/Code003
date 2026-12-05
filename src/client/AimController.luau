@@ -19,6 +19,7 @@ local Types = require(Shared:WaitForChild("Types"))
 local Reflection = require(Shared:WaitForChild("Reflection"))
 
 local Locale = require(script.Parent.Locale)
+local ArenaClient = require(script.Parent.ArenaClient)
 
 export type Options = {
 	gui: ScreenGui,
@@ -262,13 +263,9 @@ local function placeBar(part: Part, from: Vector3, to: Vector3, width: number, t
 end
 
 local function refreshPredictParams()
-	local list: { Instance } = {}
-	for _, tag in { Config.Tags.ReflectWall, Config.Tags.BackWall } do
-		for _, inst in CollectionService:GetTagged(tag) do
-			table.insert(list, inst)
-		end
-	end
-	local town = Workspace:FindFirstChild("Town") -- リセットで入れ替わるので毎回取り直す
+	-- 自分のアリーナの壁と街だけ（他のプレイヤーのアリーナは対象にしない）
+	local list = ArenaClient.walls()
+	local town = ArenaClient.town() -- リセットで入れ替わるので毎回取り直す
 	if town then
 		table.insert(list, town)
 	end
@@ -277,7 +274,8 @@ end
 
 local function drawAim()
 	local av = Config.AimVisual
-	local origin = Vector3.new(aimX, Config.BulletFlightY, Config.LaunchLineZ)
+	local o = ArenaClient.origin() -- 自分のアリーナの原点（座標はすべて原点＋ローカル座標）
+	local origin = o + Vector3.new(aimX, Config.BulletFlightY, Config.LaunchLineZ)
 	local lineY = Config.FloorTopY + av.LineHeight
 
 	-- 予測線（弾の中心の経路を床の少し上に描く）
@@ -311,7 +309,7 @@ local function drawAim()
 	-- 発射位置のマーカー（弾の大きさの円）
 	local m = marker
 	if m then
-		m.CFrame = CFrame.new(aimX, Config.FloorTopY + av.MarkerThickness / 2, Config.LaunchLineZ) * CFrame.Angles(0, 0, math.rad(90))
+		m.CFrame = CFrame.new(o + Vector3.new(aimX, Config.FloorTopY + av.MarkerThickness / 2, Config.LaunchLineZ)) * CFrame.Angles(0, 0, math.rad(90))
 	end
 
 	-- 方向の矢印
@@ -319,7 +317,7 @@ local function drawAim()
 	if shaft then
 		local arrowY = lineY + av.ArrowHeightOffset
 		local dir = Reflection.directionFromAngle(aimAngle)
-		local start = Vector3.new(aimX, arrowY, Config.LaunchLineZ)
+		local start = o + Vector3.new(aimX, arrowY, Config.LaunchLineZ)
 		local tip = start + dir * av.ArrowLength
 		placeBar(shaft, start, tip, av.ArrowWidth, av.LineThickness)
 		for i, head in arrowHeads do
@@ -356,16 +354,13 @@ local function wallOnlyParams(): RaycastParams
 	if existing then
 		return existing
 	end
-	local list: { Instance } = {}
-	for _, tag in { Config.Tags.ReflectWall, Config.Tags.BackWall } do
-		for _, inst in CollectionService:GetTagged(tag) do
-			table.insert(list, inst)
-		end
-	end
+	local list = ArenaClient.walls() -- 自分のアリーナの壁だけ
 	local params = RaycastParams.new()
 	params.FilterType = Enum.RaycastFilterType.Include
 	params.FilterDescendantsInstances = list
-	wallParams = params
+	if #list > 0 then
+		wallParams = params -- 壁が届く前に作った空のものは保存しない
+	end
 	return params
 end
 
@@ -466,7 +461,7 @@ local function watchServerBullets()
 	folder.Parent = Workspace.CurrentCamera
 	bulletVisualFolder = folder
 
-	local container = Workspace:WaitForChild("Bullets")
+	local container = ArenaClient.bullets() or (ArenaClient.folder() :: Instance):WaitForChild("Bullets") -- 自分のアリーナの弾だけ
 	container.ChildAdded:Connect(onServerBulletAdded)
 	for _, child in container:GetChildren() do
 		onServerBulletAdded(child)
@@ -492,8 +487,9 @@ local function updateAngleFromRay(ray: Ray)
 		return
 	end
 	local hit = ray.Origin + d * t
-	local dx = hit.X - aimX
-	local dz = hit.Z - Config.LaunchLineZ
+	local localHit = ArenaClient.toLocal(hit)
+	local dx = localHit.X - aimX
+	local dz = localHit.Z - Config.LaunchLineZ
 	local angle = math.deg(math.atan2(dx, -dz)) -- 奥（−Z）が 0°、右（+X）が正
 	aimAngle = math.clamp(angle, -Config.AimAngleMax, Config.AimAngleMax)
 end
@@ -819,7 +815,7 @@ function AimController.requestFire()
 	print(`[Aim] fire sent: x={string.format("%.2f", aimX)} angle={string.format("%.2f", aimAngle)}`)
 	-- 確認用：発射時点の予測経路の1回目の反射点（サーバーの reflect #1 と比べる）
 	refreshPredictParams()
-	local path = Reflection.predictPath(Vector3.new(aimX, Config.BulletFlightY, Config.LaunchLineZ), aimAngle, predictParams)
+	local path = Reflection.predictPath(ArenaClient.toWorld(Vector3.new(aimX, Config.BulletFlightY, Config.LaunchLineZ)), aimAngle, predictParams)
 	if path.reflections >= 1 then
 		local p = path.points[2]
 		print(`[Aim] predicted reflect #1 at X={string.format("%.2f", p.X)} Z={string.format("%.2f", p.Z)}`)

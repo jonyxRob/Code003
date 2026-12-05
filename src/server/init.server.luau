@@ -1,5 +1,5 @@
 --!strict
--- サーバー起動処理：キャラクター無効化、CollisionGroup 登録、Remote 生成、各モジュール初期化
+-- サーバー起動処理：キャラクターの自動出現の無効化、CollisionGroup 登録、Remote 生成、各モジュール初期化
 
 local Players = game:GetService("Players")
 local PhysicsService = game:GetService("PhysicsService")
@@ -11,10 +11,9 @@ local Types = require(Shared:WaitForChild("Types"))
 
 local StageBuilder = require(script.StageBuilder)
 local BulletService = require(script.BulletService)
-local DestructionManager = require(script.DestructionManager)
 local GameServer = require(script.GameServer)
 
--- キャラクターは、ステージ（出現位置 FieldSpawn）を作ってから出す（下の StageBuilder.build の後）
+-- キャラクターは自動では出さない。GameServer が専用アリーナを作ってから、そのフィールドに出す
 Players.CharacterAutoLoads = false
 
 -- CollisionGroup：Bullet × ReflectWall は衝突しない（壁反射はスクリプトで行う）。それ以外は衝突する
@@ -53,36 +52,8 @@ local remotes: Types.Remotes = {
 }
 remoteFolder.Parent = ReplicatedStorage
 
--- ステージ → 弾 → 破壊 → ゲーム進行の順に初期化（BulletService は Arena の壁を参照する）
+-- 雛形（アリーナ・遠景・街）→ 弾 → ゲーム進行の順に初期化。
+-- Phase 7：プレイヤーごとのアリーナ・破壊の管理（DestructionManager.new）は、GameServer が参加時に作る
 StageBuilder.build()
-
--- プレイヤーのキャラクターを、発射ラインより手前のフィールド（FieldSpawn）に出す。
--- キャラクターは歩いて発射台の後ろへ行き、発射台をセットする（発射台と照準はクライアントの見た目。判定はサーバー）
-Players.CharacterAutoLoads = true
-local function watchCharacter(player: Player)
-	player.CharacterAdded:Connect(function(character: Model)
-		-- 出現直後は位置がまだ確定していないことがあるので、少し待ってから移す
-		character:WaitForChild("HumanoidRootPart", 5)
-		task.wait()
-		StageBuilder.placeCharacterInField(character)
-	end)
-	local character = player.Character
-	if character then
-		StageBuilder.placeCharacterInField(character)
-	end
-end
-Players.PlayerAdded:Connect(watchCharacter)
-for _, player in Players:GetPlayers() do
-	watchCharacter(player)
-end
-for _, player in Players:GetPlayers() do
-	if not player.Character then
-		task.spawn(function()
-			player:LoadCharacter()
-		end)
-	end
-end
-
 BulletService.init()
-DestructionManager.init(remotes.Effect, remotes.ScorePopup)
 GameServer.init(remotes)

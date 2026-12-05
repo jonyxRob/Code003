@@ -23,6 +23,8 @@ type BulletState = {
 	reflectTimes: { number }, -- 直近の反射時刻（停滞判定用）
 	stallTime: number,
 	lastPosition: Vector3,
+	wallParts: { BasePart }, -- このプレイヤーのアリーナの反射壁と奥壁
+	wallParams: RaycastParams,
 	onEnded: (BulletEndReason) -> (),
 	ended: boolean,
 }
@@ -30,9 +32,14 @@ type BulletState = {
 local BulletService = {}
 
 local bullets: { [Player]: BulletState } = {}
-local wallParts: { BasePart } = {}
-local wallParams = RaycastParams.new()
-local bulletFolder: Model? = nil
+-- Phase 7：プレイヤーごとのアリーナ（原点・壁・弾の入れ物）。GameServer が登録する
+type ArenaInfo = {
+	origin: Vector3,
+	wallParts: { BasePart },
+	wallParams: RaycastParams,
+	container: Instance,
+}
+local arenas: { [Player]: ArenaInfo } = {}
 
 local function flatten(v: Vector3): Vector3
 	return Vector3.new(v.X, 0, v.Z)
@@ -129,7 +136,7 @@ local function updateBullet(state: BulletState, dt: number)
 	local reflectionsThisFrame = 0
 
 	-- 1. 保険：すでに壁に重なっていたら押し戻す（Spherecast は始点で重なっている壁を検出できないため）
-	local resolved, overlapNormal, overlapWall = Reflection.resolveOverlap(pos, wallParts)
+	local resolved, overlapNormal, overlapWall = Reflection.resolveOverlap(pos, state.wallParts)
 	if overlapNormal and overlapWall then
 		if CollectionService:HasTag(overlapWall, Config.Tags.BackWall) then
 			endBullet(state, "BackWall")
@@ -147,7 +154,7 @@ local function updateBullet(state: BulletState, dt: number)
 	--    （弾 × ReflectWall は物理的に衝突しないので、ここで反射させないと壁をすり抜ける）
 	if state.speed > 0 then
 		local lookahead = state.speed * dt * Config.BulletWallLookaheadFrames
-		local result = Reflection.step(pos, dir * state.speed, lookahead, wallParams)
+		local result = Reflection.step(pos, dir * state.speed, lookahead, state.wallParams)
 		if result.endedBy == "BackWall" then
 			endBullet(state, "BackWall")
 			return
@@ -193,29 +200,11 @@ local function updateBullet(state: BulletState, dt: number)
 end
 
 function BulletService.init()
-	local existing = Workspace:FindFirstChild("Bullets")
-	if existing then
-		existing:Destroy()
+	-- 以前の版の共有の入れ物（Workspace.Bullets）が残っていたら消す。Phase 7 からは各アリーナの中に作る
+	local legacy = Workspace:FindFirstChild("Bullets")
+	if legacy then
+		legacy:Destroy()
 	end
-	-- StreamingEnabled のプレースでも弾がクライアントへ必ず届くよう、Persistent の Model に入れる
-	local container = Instance.new("Model")
-	container.Name = "Bullets"
-	container.ModelStreamingMode = Enum.ModelStreamingMode.Persistent
-	container.Parent = Workspace
-	bulletFolder = container
-
-	-- 壁判定の対象：反射壁と奥壁のみ（建物との衝突は物理に任せる）。Arena はリセットしないので起動時に固定
-	wallParts = {}
-	for _, tag in { Config.Tags.ReflectWall, Config.Tags.BackWall } do
-		for _, inst in CollectionService:GetTagged(tag) do
-			if inst:IsA("BasePart") then
-				table.insert(wallParts, inst)
-			end
-		end
-	end
-	wallParams.FilterType = Enum.RaycastFilterType.Include
-	wallParams.FilterDescendantsInstances = wallParts
-
 	RunService.Heartbeat:Connect(function(dt: number)
 		for _, state in bullets do
 			updateBullet(state, dt)
@@ -223,20 +212,35 @@ function BulletService.init()
 	end)
 end
 
--- 弾を発射する。x・angleDeg は検証済みであること。終了時に onEnded(reason) を呼ぶ。
+-- プレイヤーのアリーナを登録する（GameServer がアリーナを作った直後に呼ぶ）。
+-- 壁判定の対象：そのアリーナの反射壁と奥壁のみ（建物との衝突は物理に任せる。他のプレイヤーの壁は含めない）
+function BulletService.registerArena(player: Player, origin: Vector3, walls: { BasePart }, container: Instance)
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Include
+	params.FilterDescendantsInstances = walls
+	arenas[player] = { origin = origin, wallParts = walls, wallParams = params, container = container }
+end
+
+-- プレイヤーのアリーナの登録を外す（弾も通知せずに消す）
+function BulletService.unregisterArena(player: Player)
+	BulletService.clear(player)
+	arenas[player] = nil
+end
+
+-- 弾を発射する。x（アリーナのローカル座標）・angleDeg は検証済みであること。終了時に onEnded(reason) を呼ぶ。
 function BulletService.fire(player: Player, x: number, angleDeg: number, onEnded: (BulletEndReason) -> ())
-	local folder = bulletFolder
-	assert(folder, "BulletService.fire called before init")
+	local arena = arenas[player]
+	assert(arena, "BulletService.fire called before registerArena")
 
 	local existing = bullets[player]
 	if existing then
 		destroyBullet(existing)
 	end
 
-	local origin = Vector3.new(x, Config.BulletFlightY, Config.LaunchLineZ)
+	local origin = arena.origin + Vector3.new(x, Config.BulletFlightY, Config.LaunchLineZ)
 	local direction = Reflection.directionFromAngle(angleDeg)
 	local part = createBulletPart(player, origin, angleDeg)
-	part.Parent = folder
+	part.Parent = arena.container
 	part:SetNetworkOwner(nil)
 	part.AssemblyLinearVelocity = direction * Config.BulletSpeed
 
@@ -250,6 +254,8 @@ function BulletService.fire(player: Player, x: number, angleDeg: number, onEnded
 		reflectTimes = {},
 		stallTime = 0,
 		lastPosition = origin,
+		wallParts = arena.wallParts,
+		wallParams = arena.wallParams,
 		onEnded = onEnded,
 		ended = false,
 	}

@@ -1358,40 +1358,66 @@ local ARENA_STYLE = Config.ArenaStyle
 
 local StageBuilder = {}
 
+-- Phase 7：プレイヤーごとのアリーナ（原点にずらした複製）。GameServer が持ち、各関数に渡す
+export type ArenaContext = {
+	player: Player,
+	origin: Vector3, -- このアリーナの原点（ワールド座標。Y・Z は 0）
+	folder: Folder, -- Workspace.Arenas.Arena_<UserId>
+	townTemplate: Model, -- 原点にずらした街の複製（ServerStorage。リセットで Clone する）
+	town: Model?, -- 現在の街
+	weldIndex: { [BasePart]: { WeldConstraint } },
+	walls: { BasePart }, -- 反射壁と奥壁（弾の壁判定用）
+	bullets: Model, -- 弾の入れ物
+	spawn: SpawnLocation?,
+}
+
+-- 原点に作った雛形（ServerStorage.DSA_Templates）
+local arenaTemplate: Model? = nil
+local sceneryTemplate: Model? = nil
 local townTemplate: Model? = nil
 
--- 溶接の索引（パーツ → そのパーツに接続している StageWeld のリスト）。構築時とリセット後に作り直す
-local weldIndex: { [BasePart]: { WeldConstraint } } = {}
-
-local function addToIndex(part: BasePart?, weld: WeldConstraint)
+-- 溶接の索引（パーツ → そのパーツに接続している StageWeld のリスト）。アリーナごとに、構築時とリセット後に作り直す
+local function addToIndex(index: { [BasePart]: { WeldConstraint } }, part: BasePart?, weld: WeldConstraint)
 	if not part then
 		return
 	end
-	local list = weldIndex[part]
+	local list = index[part]
 	if not list then
 		list = {}
-		weldIndex[part] = list
+		index[part] = list
 	end
 	table.insert(list, weld)
 end
 
-local function rebuildWeldIndex(town: Instance)
-	weldIndex = {}
+local function buildWeldIndex(town: Instance): { [BasePart]: { WeldConstraint } }
+	local index: { [BasePart]: { WeldConstraint } } = {}
 	for _, inst in town:GetDescendants() do
 		if inst:IsA("WeldConstraint") and CollectionService:HasTag(inst, Config.Tags.StageWeld) then
-			addToIndex(inst.Part0, inst)
-			addToIndex(inst.Part1, inst)
+			addToIndex(index, inst.Part0, inst)
+			addToIndex(index, inst.Part1, inst)
 		end
 	end
+	return index
 end
 
 -- アリーナと街の入れ物。StreamingEnabled のプレースでも、キャラクターなしで全体がクライアントへ届くよう
--- Persistent（常に丸ごと複製）の Model にする
+-- Persistent（常に丸ごと複製）の Model にする。Phase 7：複製は持ち主のプレイヤーにだけ Persistent にする
+-- （PersistentPerPlayer。他のプレイヤーには通常のストリーミングなので、遠く離れた他人のアリーナは届かない）
 local function newPersistentContainer(name: string): Model
 	local model = Instance.new("Model")
 	model.Name = name
 	model.ModelStreamingMode = Enum.ModelStreamingMode.Persistent
 	return model
+end
+
+local function makePersistentFor(model: Model, player: Player)
+	model.ModelStreamingMode = Enum.ModelStreamingMode.PersistentPerPlayer
+	local ok, err = pcall(function()
+		model:AddPersistentPlayer(player)
+	end)
+	if not ok then
+		warn(`[StageBuilder] AddPersistentPlayer failed for {model.Name}: {err}`)
+	end
 end
 
 local function newPart(name: string, size: Vector3, cframe: CFrame, parent: Instance): Part
@@ -1655,28 +1681,9 @@ local function buildField(arena: Instance)
 	spawn.TopSurface = Enum.SurfaceType.Smooth
 	spawn.Parent = arena
 
-	-- プレースに元からある出現位置（Baseplate テンプレートの原点の SpawnLocation など）は取り除く。
-	-- 発射ラインの上に出ると、見えない柵の向こう側（街の側）に閉じ込められるうえ、トゲの模様が床に残って見えるため
-	for _, inst in Workspace:GetDescendants() do
-		if inst:IsA("SpawnLocation") and inst ~= spawn then
-			print(`[StageBuilder] removed other spawn: {inst:GetFullName()}`)
-			inst:Destroy()
-		end
-	end
 end
 
--- キャラクターをフィールドの出現位置へ移す（出現位置の選ばれ方に関係なく、必ずフィールドから始める）
-function StageBuilder.placeCharacterInField(character: Model)
-	local f = Config.Field
-	local pos = Vector3.new(0, Config.FloorTopY + 3.5, Config.LaunchLineZ + f.SpawnZ)
-	character:PivotTo(CFrame.lookAt(pos, pos - Vector3.zAxis))
-end
-
-local function buildArena()
-	local old = Workspace:FindFirstChild("Arena")
-	if old then
-		old:Destroy()
-	end
+local function buildArena(): Model
 
 	local arena = newPersistentContainer("Arena")
 	local s = ARENA_STYLE
@@ -1790,7 +1797,7 @@ local function buildArena()
 	marker.Material = Enum.Material.Neon
 	marker.Color = s.LaunchLineColor
 
-	arena.Parent = Workspace
+	return arena
 end
 
 -- ライティング（立体感とネオンの輝き）。既存の同じ種類の効果は置き換える（重ねがけで明るくなりすぎないように）
@@ -2001,7 +2008,6 @@ local function applyNetworkOwnership(town: Instance)
 	end
 end
 
--- アリーナと街を生成し、街の複製をテンプレートとして ServerStorage に保存する。ライティングもここで設定する
 -- ============================================================
 -- 第3弾：壁の外側の遠景（海・緑地と岸壁・遠くのビル群・山並み・空と雲）
 -- すべて見た目だけ（Anchored・CanCollide/CanQuery/CanTouch=false）。リセットしない（起動時に一度だけ作る）
@@ -2032,19 +2038,8 @@ local function buildSky()
 	clouds.Parent = terrain
 end
 
-local function buildScenery()
+local function buildScenery(): Model
 	local S = Config.Scenery
-	local old = Workspace:FindFirstChild("Scenery")
-	if old then
-		old:Destroy()
-	end
-	if S.RemoveBaseplate then
-		local baseplate = Workspace:FindFirstChild("Baseplate")
-		if baseplate and baseplate:IsA("BasePart") then
-			baseplate:Destroy()
-			print("[StageBuilder] removed Workspace.Baseplate")
-		end
-	end
 
 	local scenery = newPersistentContainer("Scenery")
 	local floorY = Config.FloorTopY
@@ -2111,15 +2106,19 @@ local function buildScenery()
 		leaf.Shape = Enum.PartType.Ball
 	end
 
-	-- 海（大きな水面のタイル）
-	local tile = S.WaterTileSize
-	local half = (S.WaterTiles - 1) / 2
-	for ix = 0, S.WaterTiles - 1 do
+	-- 海（大きな水面のタイル）。Phase 7：横（X）はアリーナの間隔 ArenaSpacingX ちょうどの幅にする
+	-- （隣のアリーナの海と重ならず、継ぎ目なくつながる。Z 方向は WaterTileSize × WaterTiles）
+	local tilesX = S.WaterTilesX
+	local tileX = Config.ArenaSpacingX / tilesX
+	local tileZ = S.WaterTileSize
+	local halfX = (tilesX - 1) / 2
+	local halfZ = (S.WaterTiles - 1) / 2
+	for ix = 0, tilesX - 1 do
 		for iz = 0, S.WaterTiles - 1 do
 			local water = decor(
 				`Water{ix}_{iz}`,
-				Vector3.new(tile, 2, tile),
-				CFrame.new((ix - half) * tile, waterY - 1, centerZ + (iz - half) * tile),
+				Vector3.new(tileX, 2, tileZ),
+				CFrame.new((ix - halfX) * tileX, waterY - 1, centerZ + (iz - halfZ) * tileZ),
 				S.WaterColor,
 				Enum.Material.SmoothPlastic,
 				false
@@ -2205,7 +2204,6 @@ local function buildScenery()
 		mountain.Shape = Enum.PartType.Ball
 	end
 
-	scenery.Parent = Workspace
 	local count = 0
 	for _, d in scenery:GetDescendants() do
 		if d:IsA("BasePart") then
@@ -2213,62 +2211,177 @@ local function buildScenery()
 		end
 	end
 	print(`[StageBuilder] scenery parts: {count}`)
+	return scenery
 end
 
+local function newFolder(name: string, parent: Instance): Folder
+	local existing = parent:FindFirstChild(name)
+	if existing and existing:IsA("Folder") then
+		return existing
+	end
+	local folder = Instance.new("Folder")
+	folder.Name = name
+	folder.Parent = parent
+	return folder
+end
+
+-- 起動時に一度だけ：ライティング・空（全員共通）と、原点に作ったアリーナ・遠景・街の雛形（ServerStorage）を用意する。
+-- 以前の版の Workspace 直下のアリーナ・街・遠景や、プレースに元からある出現位置は取り除く
 function StageBuilder.build()
 	applyLighting()
 	buildSky()
-	buildScenery()
-	buildArena()
 
-	local oldTown = Workspace:FindFirstChild("Town")
-	if oldTown then
-		oldTown:Destroy()
+	for _, name in { "Arena", "Scenery", "Town", "Bullets", "Arenas" } do
+		local old = Workspace:FindFirstChild(name)
+		if old then
+			old:Destroy()
+		end
 	end
-	local oldTemplate = ServerStorage:FindFirstChild("TownTemplate")
-	if oldTemplate then
-		oldTemplate:Destroy()
+	if Config.Scenery.RemoveBaseplate then
+		local baseplate = Workspace:FindFirstChild("Baseplate")
+		if baseplate and baseplate:IsA("BasePart") then
+			baseplate:Destroy()
+			print("[StageBuilder] removed Workspace.Baseplate")
+		end
+	end
+	-- プレースに元からある出現位置（Baseplate テンプレートの原点の SpawnLocation など）は取り除く。
+	-- 発射ラインの上に出ると、見えない柵の向こう側（街の側）に閉じ込められるうえ、トゲの模様が床に残って見えるため
+	for _, inst in Workspace:GetDescendants() do
+		if inst:IsA("SpawnLocation") then
+			print(`[StageBuilder] removed other spawn: {inst:GetFullName()}`)
+			inst:Destroy()
+		end
 	end
 
+	local oldTemplates = ServerStorage:FindFirstChild("DSA_Templates")
+	if oldTemplates then
+		oldTemplates:Destroy()
+	end
+	local templates = newFolder("DSA_Templates", ServerStorage)
+	local arena = buildArena()
+	arena.Parent = templates
+	arenaTemplate = arena
+	local scenery = buildScenery()
+	scenery.Parent = templates
+	sceneryTemplate = scenery
 	local town = buildTown()
-	local template = town:Clone()
-	template.Name = "TownTemplate"
-	template.Parent = ServerStorage
-	townTemplate = template
+	town.Parent = templates
+	townTemplate = town
 
-	town.Parent = Workspace
-	applyNetworkOwnership(town)
-	rebuildWeldIndex(town)
+	newFolder("Arenas", Workspace)
 end
 
--- 街のリセット：Workspace.Town を Destroy し、テンプレートを Clone して戻す。
--- 位置・姿勢・溶接の巻き戻しはしない。
--- 弾・破片・導火線などの追跡情報の破棄は、呼び出し側（GameServer）がこの関数の前に行う。
--- StageBuilder が持つパーツ参照のテーブル（溶接の索引）は、ここで作り直す。
-function StageBuilder.resetTown()
-	local template = townTemplate
-	assert(template, "StageBuilder.resetTown called before build")
+-- 雛形を複製して原点 origin へ平行移動する（Workspace に入れる前に動かす）
+local function cloneAt(template: Model, origin: Vector3): Model
+	local model = template:Clone()
+	model:PivotTo(model:GetPivot() + origin)
+	return model
+end
 
-	local old = Workspace:FindFirstChild("Town")
+-- プレイヤー専用のアリーナを作る：Workspace.Arenas.Arena_<UserId> に、アリーナ・遠景・街・弾の入れ物を入れる
+function StageBuilder.createArena(player: Player, origin: Vector3): ArenaContext
+	local aT, sT, tT = arenaTemplate, sceneryTemplate, townTemplate
+	assert(aT and sT and tT, "StageBuilder.createArena called before build")
+	local arenas = newFolder("Arenas", Workspace)
+	local name = `Arena_{player.UserId}`
+	local old = arenas:FindFirstChild(name)
 	if old then
 		old:Destroy()
 	end
 
-	local town = template:Clone()
+	local folder = Instance.new("Folder")
+	folder.Name = name
+	folder:SetAttribute("OwnerUserId", player.UserId)
+	folder:SetAttribute("ArenaOrigin", origin)
+
+	local arena = cloneAt(aT, origin)
+	makePersistentFor(arena, player)
+	arena.Parent = folder
+	local scenery = cloneAt(sT, origin)
+	makePersistentFor(scenery, player)
+	scenery.Parent = folder
+
+	local bullets = Instance.new("Model")
+	bullets.Name = "Bullets"
+	makePersistentFor(bullets, player)
+	bullets.Parent = folder
+
+	-- 原点にずらした街の雛形（リセットのたびに Clone する。ずらすのはここで一度だけ）
+	local playerTemplate = cloneAt(tT, origin)
+	playerTemplate.Name = `TownTemplate_{player.UserId}`
+	playerTemplate.Parent = newFolder("DSA_Templates", ServerStorage)
+
+	local walls: { BasePart } = {}
+	for _, inst in arena:GetDescendants() do
+		if inst:IsA("BasePart") and (CollectionService:HasTag(inst, Config.Tags.ReflectWall) or CollectionService:HasTag(inst, Config.Tags.BackWall)) then
+			table.insert(walls, inst)
+		end
+	end
+	local spawn = arena:FindFirstChild("FieldSpawn", true)
+
+	local ctx: ArenaContext = {
+		player = player,
+		origin = origin,
+		folder = folder,
+		townTemplate = playerTemplate,
+		town = nil,
+		weldIndex = {},
+		walls = walls,
+		bullets = bullets,
+		spawn = if spawn and spawn:IsA("SpawnLocation") then spawn else nil,
+	}
+	folder.Parent = arenas
+	StageBuilder.resetTown(ctx)
+	print(`[StageBuilder] arena created for {player.Name} at X={origin.X} (walls={#walls})`)
+	return ctx
+end
+
+-- 街のリセット：そのアリーナの街を Destroy し、ずらした雛形を Clone して戻す。
+-- 位置・姿勢・溶接の巻き戻しはしない。
+-- 弾・破片・導火線などの追跡情報の破棄は、呼び出し側（GameServer）がこの関数の前に行う。
+-- StageBuilder が持つパーツ参照のテーブル（溶接の索引）は、ここで作り直す。
+function StageBuilder.resetTown(ctx: ArenaContext)
+	local old = ctx.town
+	if old then
+		old:Destroy()
+	end
+	local town = ctx.townTemplate:Clone()
 	town.Name = "Town"
-	town.Parent = Workspace
+	makePersistentFor(town, ctx.player)
+	town.Parent = ctx.folder
+	ctx.town = town
 	applyNetworkOwnership(town)
-	rebuildWeldIndex(town)
+	ctx.weldIndex = buildWeldIndex(town)
+end
+
+-- プレイヤーが抜けたとき：アリーナ（街・破片・弾を含む）と、ずらした雛形を消す
+function StageBuilder.destroyArena(ctx: ArenaContext)
+	ctx.folder:Destroy()
+	ctx.townTemplate:Destroy()
+	ctx.town = nil
+	ctx.weldIndex = {}
+	print(`[StageBuilder] arena destroyed for {ctx.player.Name}`)
 end
 
 -- パーツに接続している StageWeld のリスト（削除済みの溶接を含むことがある。Parent で確認すること）
-function StageBuilder.getWelds(part: BasePart): { WeldConstraint }
-	return weldIndex[part] or {}
+function StageBuilder.getWelds(ctx: ArenaContext, part: BasePart): { WeldConstraint }
+	return ctx.weldIndex[part] or {}
 end
 
--- 現在の街（Workspace.Town）
-function StageBuilder.getTown(): Instance?
-	return Workspace:FindFirstChild("Town")
+-- そのアリーナの現在の街
+function StageBuilder.getTown(ctx: ArenaContext): Instance?
+	local town = ctx.town
+	if town and town.Parent then
+		return town
+	end
+	return nil
+end
+
+-- キャラクターを、そのアリーナのフィールドの出現位置へ移す（出現位置の選ばれ方に関係なく、必ず自分のフィールドから始める）
+function StageBuilder.placeCharacterInField(ctx: ArenaContext, character: Model)
+	local f = Config.Field
+	local pos = ctx.origin + Vector3.new(0, Config.FloorTopY + 3.5, Config.LaunchLineZ + f.SpawnZ)
+	character:PivotTo(CFrame.lookAt(pos, pos - Vector3.zAxis))
 end
 
 return StageBuilder

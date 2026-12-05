@@ -83,6 +83,17 @@ local liveStroke: UIStroke? = nil
 local liveTarget = 0 -- サーバーから届いた合計
 local liveShown = 0 -- 表示中の値（目標へ高速でカウントアップする）
 
+-- Phase 7：画面サイズへの対応（applyLayout が画面の大きさ・向きから決める）
+local scoreZone: Frame? = nil
+local muteButtonRef: TextButton? = nil
+local screenGui: ScreenGui? = nil
+local layoutScales: { [string]: UIScale } = {} -- 部品名 → 配置用の UIScale（弾む演出の UIScale とは別）
+local panelScale = 1 -- スコア枠・スコアの上げ方・結果パネルなどの倍率
+local buttonScale = 1 -- 右下のボタン・照準のボタンの倍率
+local compactScreen = false -- スマホ横（低い画面）か縦向き：スコアの上げ方は閉じた状態から
+local topInset = 0 -- 縦向きだけ：上部のコメント・スコア枠を右上（何回目・音）の下へずらす量
+local applyLayout: () -> () -- 下で定義する
+
 local currentState: Types.SessionState = "Idle"
 local shockwaveUsed = false
 local shotsFired = 0
@@ -271,7 +282,8 @@ local function refresh()
 	if gp and body and title then
 		gp.Visible = currentState == "Aiming" or currentState == "Idle"
 		-- 自動では1発目の前、セットするまで開く（セット後は左下の照準ボタンと重なるので閉じる）
-		local open = if guideOpen ~= nil then guideOpen else (shotsFired == 0 and not launcherReady)
+		-- スマホ横・縦（compactScreen）では閉じた状態から（見出しを押すと開く）
+		local open = if guideOpen ~= nil then guideOpen else (shotsFired == 0 and not launcherReady and not compactScreen)
 		body.Visible = open
 		title.Text = `❓ {Locale.get("GuideTitle")} {if open then "▲" else "▼"}`
 	end
@@ -335,7 +347,10 @@ local function updateBanner()
 		return
 	end
 	frame.Visible = true
-	frame.Position = if currentState == "InFlight" or currentState == "Settling" then UI.Banner.FlightPosition else UI.Banner.Position
+	-- 飛行中はスコア枠の下へ（スコア枠の縮み具合に合わせて、上からの距離も縮める）
+	local fp = if currentState == "InFlight" or currentState == "Settling" then UI.Banner.FlightPosition else UI.Banner.Position
+	local yOffset = if currentState == "InFlight" or currentState == "Settling" then fp.Y.Offset * panelScale else fp.Y.Offset
+	frame.Position = UDim2.new(fp.X.Scale, fp.X.Offset, fp.Y.Scale, yOffset + topInset)
 	if key ~= bannerKey then
 		bannerKey = key
 		label.Text = Locale.get(key)
@@ -375,6 +390,11 @@ local function onRenderStep(dt: number)
 	local stroke = liveStroke
 	if live and stroke then
 		live.Visible = currentState == "InFlight" or currentState == "Settling"
+		-- 背景のパネルは、スコアかコンボを出している間だけ
+		local zone = scoreZone
+		if zone then
+			zone.Visible = live.Visible or (combo ~= nil and combo.Visible)
+		end
 		if liveShown < liveTarget then
 			local diff = liveTarget - liveShown
 			local step = math.max(1, math.ceil(diff * (1 - math.exp(-UI.LiveScore.CountUpRate * dt))))
@@ -460,19 +480,7 @@ local function createScoreGuide(gui: ScreenGui)
 	body.Parent = panel
 	panel.Parent = gui
 
-	-- スマホ縦では画面幅の割合で狭める
-	local function fit()
-		local camera = Workspace.CurrentCamera
-		if camera then
-			local width = math.min(spec.Width, camera.ViewportSize.X * spec.MaxWidthScale)
-			panel.Size = UDim2.new(0, width, 0, 0)
-		end
-	end
-	fit()
-	local camera = Workspace.CurrentCamera
-	if camera then
-		camera:GetPropertyChangedSignal("ViewportSize"):Connect(fit)
-	end
+	-- 幅・位置・倍率は applyLayout（画面の大きさ・向き）で決める
 	guidePanel = panel
 	guideBody = body
 	guideTitle = title
@@ -540,6 +548,8 @@ function UIController.showPointsPopup(position: Vector3, points: number, kind: P
 	billboard.Size = if kind == "Target" then spec.TargetSize elseif kind == "Destroy" then spec.DestroySize else spec.PointsSize
 	billboard.AlwaysOnTop = true
 	billboard.LightInfluence = 0
+	billboard.MaxDistance = spec.MaxDistance
+	billboard.StudsOffset = spec.StartOffset
 	billboard.Adornee = anchor
 	billboard.Parent = Players.LocalPlayer:FindFirstChildOfClass("PlayerGui")
 
@@ -557,13 +567,152 @@ function UIController.showPointsPopup(position: Vector3, points: number, kind: P
 	bounce(scale)
 
 	local info = TweenInfo.new(spec.PointsTime, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-	TweenService:Create(billboard, info, { StudsOffset = Vector3.new(0, spec.PointsRise, 0) }):Play()
+	TweenService:Create(billboard, info, { StudsOffset = spec.StartOffset + Vector3.new(0, spec.PointsRise, 0) }):Play()
 	TweenService:Create(label, TweenInfo.new(spec.PointsTime, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
 		TextTransparency = 1,
 		TextStrokeTransparency = 1,
 	}):Play()
 	Debris:AddItem(anchor, spec.PointsTime + 0.2)
 	Debris:AddItem(billboard, spec.PointsTime + 0.2)
+end
+
+-- ============================================================
+-- Phase 7：画面サイズへの対応（スマホ横・スマホ縦・タブレット・PC）
+-- 基準（Responsive.ReferenceSize）より小さい画面だけ縮める。ボタンは指で押せる大きさ以上に保つ。
+-- 縦向きでは右下のボタンを縦に積み、左下の照準のボタンと重ならないようにする
+-- ============================================================
+
+-- 部品に配置用の UIScale を付ける（なければ作る）
+local function setLayoutScale(key: string, target: GuiObject?, value: number)
+	if not target then
+		return
+	end
+	local scale = layoutScales[key]
+	if not scale or scale.Parent ~= target then
+		scale = Instance.new("UIScale")
+		scale.Name = "LayoutScale"
+		scale.Parent = target
+		layoutScales[key] = scale
+	end
+	scale.Scale = value
+end
+
+local function scaledOffset(u: UDim2, s: number): UDim2
+	return UDim2.new(u.X.Scale, u.X.Offset * s, u.Y.Scale, u.Y.Offset * s)
+end
+
+function applyLayout()
+	local camera = Workspace.CurrentCamera
+	if not camera then
+		return
+	end
+	local R = UI.Responsive
+	local view = camera.ViewportSize
+	if view.X < 1 or view.Y < 1 then
+		return
+	end
+	local portrait = view.Y > view.X
+	local fit = math.min(view.X / R.ReferenceSize.X, view.Y / R.ReferenceSize.Y)
+	panelScale = math.clamp(fit, R.MinPanelScale, 1)
+	buttonScale = math.clamp(fit, R.MinButtonScale, 1)
+	compactScreen = portrait or view.Y < R.CompactHeight
+	topInset = if portrait then R.PortraitTopInset else 0
+	local bs = buttonScale
+
+	-- 右下：メインボタン（発射・衝撃波・セット）は大きさと位置を直接、他のボタンは位置と大きさを倍率で
+	local fire = UI.FireButton
+	local mainSize = fire.Size.X.Offset
+	local button = mainButton
+	if button then
+		button.Size = UDim2.fromOffset(mainSize * bs, mainSize * bs)
+		button.Position = scaledOffset(fire.Position, bs)
+	end
+	local cancelSpec = UI.CancelSetButton
+	local endSpec = UI.EndPlayButton
+	local cancel = cancelSetButton
+	local endButton = endPlayButton
+	local cancelPos = cancelSpec.Position
+	local endPos = endSpec.Position
+	if portrait then
+		-- 縦向き：メインボタンの上に「やめる」、その上に「ここで終わる」（横に並べると左下の照準のボタンに重なる）
+		local gap = R.PortraitStackGap
+		local centerFromRight = -fire.Position.X.Offset + mainSize / 2
+		local cw = cancelSpec.Size.X.Offset
+		local mainTop = -fire.Position.Y.Offset + mainSize
+		local cancelBottom = mainTop + gap
+		cancelPos = UDim2.new(1, -(centerFromRight - cw / 2), 1, -cancelBottom)
+		local endBottom = cancelBottom + cancelSpec.Size.Y.Offset + gap
+		endPos = UDim2.new(1, -(centerFromRight - endSpec.Size.X.Offset / 2), 1, -endBottom)
+	end
+	if cancel then
+		cancel.Size = scaledOffset(cancelSpec.Size, bs)
+		cancel.Position = scaledOffset(cancelPos, bs)
+	end
+	if endButton then
+		endButton.Size = scaledOffset(endSpec.Size, bs)
+		endButton.Position = scaledOffset(endPos, bs)
+	end
+
+	-- 右上：何回目・音
+	local shots = shotsLabel
+	if shots then
+		shots.Size = scaledOffset(UI.ShotsLeft.Size, bs)
+		shots.Position = scaledOffset(UI.ShotsLeft.Position, bs)
+	end
+	local mute = muteButtonRef
+	if mute then
+		mute.Size = scaledOffset(UI.MuteButton.Size, bs)
+		mute.Position = scaledOffset(UI.MuteButton.Position, bs)
+	end
+
+	-- 左下：照準のボタン（AimController が作る）
+	local gui = screenGui
+	local pad = if gui then gui:FindFirstChild("AimPad") else nil
+	if pad and pad:IsA("GuiObject") then
+		pad.Position = scaledOffset(UI.AimPad.Position, bs)
+		setLayoutScale("AimPad", pad, bs)
+	end
+
+	-- 上部中央：スコア枠（スコアの数字が画面幅に収まるように）
+	local zone = scoreZone
+	if zone then
+		local zoneFit = math.min(panelScale, view.X * 0.96 / UI.LiveScore.Size.X.Offset)
+		setLayoutScale("ScoreZone", zone, math.max(zoneFit, 0.4))
+		zone.Position = scaledOffset(UI.ScoreZone.Position, panelScale) + UDim2.fromOffset(0, topInset)
+	end
+
+	-- 左：スコアの上げ方。縦向きは上部のコメントの下に、画面幅に近い幅で
+	local guide = guidePanel
+	if guide then
+		local spec = UI.ScoreGuide
+		setLayoutScale("ScoreGuide", guide, panelScale)
+		if portrait then
+			guide.Position = UDim2.new(0, spec.Position.X.Offset, 0, topInset + R.PortraitGuideY)
+			guide.Size = UDim2.fromOffset(view.X * R.PortraitGuideWidthScale / panelScale, 0)
+		else
+			guide.Position = scaledOffset(spec.Position, panelScale)
+			guide.Size = UDim2.fromOffset(math.min(spec.Width, view.X * spec.MaxWidthScale / panelScale), 0)
+		end
+	end
+
+	-- 中央：結果パネル（画面の幅・高さに収める）
+	local rp = UI.ResultPanel
+	for key, panel in { ShotResultPanel = shotPanel, FinalResultPanel = finalPanel } do
+		if panel then
+			local height = if key == "ShotResultPanel" then rp.ShotHeight else rp.FinalHeight
+			local s = math.min(1, view.X * rp.WidthScale / rp.MaxWidth, view.Y * R.ResultMaxHeightScale / height)
+			setLayoutScale(key, panel, math.max(s, R.MinPanelScale))
+			-- 低い画面（スマホ横）では中央に置くと上部のコメントのヒントに重なるので、その下から並べる
+			if not portrait and view.Y < R.CompactHeight then
+				panel.AnchorPoint = Vector2.new(0.5, 0)
+				panel.Position = UDim2.new(0.5, 0, 0, R.CompactResultTop)
+			else
+				panel.AnchorPoint = Vector2.new(0.5, 0.5)
+				panel.Position = rp.Position
+			end
+		end
+	end
+	refresh()
 end
 
 -- ScreenGui と UI 部品を生成し、ScreenGui を返す（AimController が照準のボタンを置くのに使う）
@@ -726,16 +875,34 @@ function UIController.init(callbacks: Callbacks): ScreenGui
 	end)
 	updateMuteButton()
 	muteButton.Parent = gui
+	muteButtonRef = muteButton
 
 	-- 画面上部中央のスコア枠（縦並びで固定）：スコア → コンボ。他の文字はこの枠に重ねない
 	local zoneSpec = UI.ScoreZone
 	local zone = Instance.new("Frame")
 	zone.Name = "ScoreZone"
-	zone.BackgroundTransparency = 1
-	zone.Size = UDim2.fromOffset(UI.LiveScore.Size.X.Offset, 0)
-	zone.AutomaticSize = Enum.AutomaticSize.Y
+	-- Phase 7：半透明の暗いパネルを敷く（明るい空・街の上でも読めるように）。幅・高さは中身（スコア・コンボ）に合わせる
+	zone.BackgroundColor3 = zoneSpec.BackColor
+	zone.BackgroundTransparency = zoneSpec.BackTransparency
+	zone.Size = UDim2.fromOffset(0, 0)
+	zone.AutomaticSize = Enum.AutomaticSize.XY
 	zone.Position = zoneSpec.Position
 	zone.AnchorPoint = Vector2.new(0.5, 0)
+	zone.Visible = false
+	addCorner(zone, UDim.new(0, zoneSpec.CornerRadius))
+	local zoneStroke = Instance.new("UIStroke")
+	zoneStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	zoneStroke.Color = zoneSpec.StrokeColor
+	zoneStroke.Thickness = zoneSpec.StrokeThickness
+	zoneStroke.Transparency = zoneSpec.StrokeTransparency
+	zoneStroke.Parent = zone
+	local zonePadding = Instance.new("UIPadding")
+	zonePadding.PaddingLeft = UDim.new(0, zoneSpec.PaddingX)
+	zonePadding.PaddingRight = UDim.new(0, zoneSpec.PaddingX)
+	zonePadding.PaddingTop = UDim.new(0, zoneSpec.PaddingY)
+	zonePadding.PaddingBottom = UDim.new(0, zoneSpec.PaddingY)
+	zonePadding.Parent = zone
+	scoreZone = zone
 	local zoneLayout = Instance.new("UIListLayout")
 	zoneLayout.SortOrder = Enum.SortOrder.LayoutOrder
 	zoneLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
@@ -749,7 +916,9 @@ function UIController.init(callbacks: Callbacks): ScreenGui
 	live.Name = "LiveScore"
 	live.LayoutOrder = 1
 	live.BackgroundTransparency = 1
-	live.Size = liveSpec.Size
+	-- 幅は文字に合わせる（背景のパネルが数字の幅に沿う）。高さは固定
+	live.Size = UDim2.fromOffset(0, liveSpec.Size.Y.Offset)
+	live.AutomaticSize = Enum.AutomaticSize.X
 	live.Text = "0"
 	live.RichText = true -- 小さい「スコア」の文字と大きな数字を1行に並べる
 	live.TextScaled = false
@@ -798,6 +967,18 @@ function UIController.init(callbacks: Callbacks): ScreenGui
 	onRetry = callbacks.onRetry
 
 	gui.Parent = playerGui
+	screenGui = gui
+	-- 画面の大きさ・向きに合わせた配置。照準のボタン（AimController が後から gui に置く）も届いたら合わせる
+	applyLayout()
+	local camera = Workspace.CurrentCamera
+	if camera then
+		camera:GetPropertyChangedSignal("ViewportSize"):Connect(applyLayout)
+	end
+	gui.ChildAdded:Connect(function(child: Instance)
+		if child.Name == "AimPad" then
+			applyLayout()
+		end
+	end)
 	UIController.setState("Idle")
 	return gui
 end

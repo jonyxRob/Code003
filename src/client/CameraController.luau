@@ -7,6 +7,7 @@
 -- ④弾が消えたら（または Settling・ShotResult になったら）、街全体を映す固定視点（全体表示）
 -- 爆発・衝撃波の Effect を受けたら、強めに揺らし（振幅は時間で減衰）、FOV を一瞬絞ってズームインする。
 -- 演出は見た目だけで、ゲームの判定には関係しない
+-- Phase 7：視点の計算はすべて自分のアリーナのローカル座標で行い、最後に原点（ArenaOrigin）を足してワールド座標にする
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -15,6 +16,8 @@ local Workspace = game:GetService("Workspace")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config"))
 local Types = require(Shared:WaitForChild("Types"))
+
+local ArenaClient = require(script.Parent.ArenaClient)
 
 type Mode = "Ground" | "Follow" | "Panorama" | "Overview" -- Ground：フィールドか照準（発射台をセットしたか）
 
@@ -66,7 +69,7 @@ local function fieldCFrame(): CFrame
 	local c = Config.Camera
 	local pos = getCharacter()
 	if pos then
-		lastCharacter = pos
+		lastCharacter = ArenaClient.toLocal(pos)
 	end
 	local p = lastCharacter
 	local eye = Vector3.new(p.X * c.FieldFollowX, Config.FloorTopY + c.FieldHeight, p.Z + c.FieldBack)
@@ -111,7 +114,7 @@ local function onRender(dt: number)
 		local pos = getBulletPosition()
 		if pos then
 			seenBullet = true
-			focus = pos
+			focus = ArenaClient.toLocal(pos)
 			if mode == "Follow" and pos.Z < Config.TownFrontZ then
 				mode = "Panorama"
 			end
@@ -126,6 +129,9 @@ local function onRender(dt: number)
 			target = overviewCFrame()
 		end
 	end
+
+	-- ローカル座標の視点を、自分のアリーナの位置へ移す
+	target += ArenaClient.origin()
 
 	-- 指数的に目標へ近づける（フレームレートに依存しない補間）
 	local alpha = 1 - math.exp(-Config.Camera.Smooth * dt)
@@ -163,7 +169,7 @@ function CameraController.init(options: Options)
 	getCharacter = options.getCharacter
 	getAim = options.getAim
 	isLauncherReady = options.isLauncherReady
-	current = fieldCFrame()
+	current = fieldCFrame() + ArenaClient.origin()
 	RunService:BindToRenderStep(BIND_NAME, Enum.RenderPriority.Camera.Value + 1, onRender)
 end
 
@@ -176,7 +182,7 @@ function CameraController.setState(state: Types.SessionState)
 		focus = Vector3.new(0, Config.BulletFlightY, Config.LaunchLineZ)
 		local pos = getBulletPosition()
 		if pos then
-			focus = pos
+			focus = ArenaClient.toLocal(pos)
 			seenBullet = true
 		end
 	elseif state == "Settling" or state == "ShotResult" then

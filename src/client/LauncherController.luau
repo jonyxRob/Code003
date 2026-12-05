@@ -19,6 +19,7 @@ local Types = require(Shared:WaitForChild("Types"))
 local Reflection = require(Shared:WaitForChild("Reflection"))
 
 local Locale = require(script.Parent.Locale)
+local ArenaClient = require(script.Parent.ArenaClient)
 
 export type Options = {
 	getAim: () -> (number, number), -- 発射位置 X と角度（度）
@@ -200,7 +201,9 @@ local function currentPose(): Pose
 	-- 角度が大きいときも、街との境の見えない柵より手前（フィールドの側）に立たせる
 	local limit = Config.ArenaHalfWidth - 2
 	local minZ = Config.LaunchLineZ + Config.Field.FrontGap + 2.5
-	return { launch = launch, dir = dir, standPos = Vector3.new(math.clamp(stand.X, -limit, limit), Config.FloorTopY, math.max(stand.Z, minZ)) }
+	-- ローカル座標で求めてから、自分のアリーナの原点を足してワールド座標で返す
+	local o = ArenaClient.origin()
+	return { launch = o + launch, dir = dir, standPos = o + Vector3.new(math.clamp(stand.X, -limit, limit), Config.FloorTopY, math.max(stand.Z, minZ)) }
 end
 
 local function placeModel(pose: Pose)
@@ -504,11 +507,11 @@ function LauncherController.cancelSet(stepBack: boolean?)
 	local root = getRoot()
 	if humanoid and root then
 		local pose = currentPose()
-		local back = pose.standPos - pose.dir * (C.SetRange + C.CancelStepBack)
+		local back = ArenaClient.toLocal(pose.standPos - pose.dir * (C.SetRange + C.CancelStepBack))
 		local f = Config.Field
 		local limitX = f.HalfWidth - 6
 		local maxZ = Config.LaunchLineZ + f.Depth - 6
-		local target = Vector3.new(math.clamp(back.X, -limitX, limitX), Config.FloorTopY, math.min(back.Z, maxZ))
+		local target = ArenaClient.toWorld(Vector3.new(math.clamp(back.X, -limitX, limitX), Config.FloorTopY, math.min(back.Z, maxZ)))
 		humanoid:MoveTo(target)
 		print(`[Launcher] stepped back: target={target}`)
 	end
