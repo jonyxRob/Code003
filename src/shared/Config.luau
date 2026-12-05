@@ -1249,10 +1249,11 @@ local Config = {
 	-- 音量は効果音より控えめにする（効果音は MasterVolume 0.5 の下で 0.7〜1.0）
 	BGM = {
 		Stage1_Town = { AssetId = "rbxassetid://1836356253", Volume = 0.3 }, -- 仮：APM「Action Sports」
-		-- 和ロックで、もっとテンポの速い曲に（ユーザー指示）。DistroKid 公式「Fallin' in Love "J-Rocks" Japanese Energic Rock」
-		-- 候補：rbxassetid://128758440596242（DistroKid 公式「JAPANESE_ROCK」）。前の曲：rbxassetid://1847354862（APM「National Rock Anthem Of Japan E」）
-		-- PlaybackSpeed（省略で 1）を上げるとテンポが速くなる（音の高さも上がる）
-		Stage2_Castle = { AssetId = "rbxassetid://109435748819424", Volume = 0.35, PlaybackSpeed = 1 },
+		-- テンポの速い和ロックで、ボーカルなし（ユーザー指示）。APM「Shamisen Rock」（約 2分30秒。元のテンポは推定 約 115 BPM で遅い）を
+		-- 1.4 倍の速さ（約 160 BPM）で流し、音の高さは元に戻す（KeepPitch）
+		-- 前の曲：rbxassetid://109435748819424（DistroKid「Fallin' in Love "J-Rocks"」。推定 約 188 BPM だがボーカルあり）、rbxassetid://1847354862（APM「National Rock Anthem Of Japan E」）
+		-- PlaybackSpeed（省略で 1）を上げるとテンポが速くなる。KeepPitch = true なら音の高さは変えない（false なら高さも上がる）
+		Stage2_Castle = { AssetId = "rbxassetid://9038291937", Volume = 0.35, PlaybackSpeed = 1.4, KeepPitch = true },
 		FadeDuration = 0.8, -- ステージを切り替えるときのフェードアウト・フェードインの秒数
 	},
 }
