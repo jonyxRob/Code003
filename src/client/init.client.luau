@@ -155,6 +155,7 @@ local gui = UIController.init({
 	end,
 	onSelectStage = function(stageId: string)
 		print(`[Client] select stage {stageId}`)
+		CameraController.setScout(false) -- 街が作り直されるので、位置確認は終える（光らせた収集物も消える）
 		selectStageRemote:FireServer(stageId) -- サーバーがアリーナを作り直し、新しいセッション（3発）を始める
 	end,
 	onScout = function(active: boolean)
