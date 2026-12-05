@@ -26,8 +26,9 @@ local effectRemote = remoteFolder:WaitForChild(Config.RemoteNames.Effect) :: Rem
 local shockwaveRemote = remoteFolder:WaitForChild(Config.RemoteNames.Shockwave) :: RemoteEvent
 local shotResultRemote = remoteFolder:WaitForChild(Config.RemoteNames.ShotResult) :: RemoteEvent
 local playResultRemote = remoteFolder:WaitForChild(Config.RemoteNames.PlayResult) :: RemoteEvent
-local endPlayRemote = remoteFolder:WaitForChild(Config.RemoteNames.EndPlay) :: RemoteEvent
 local scorePopupRemote = remoteFolder:WaitForChild(Config.RemoteNames.ScorePopup) :: RemoteEvent
+local setSoundRemote = remoteFolder:WaitForChild(Config.RemoteNames.SetSound) :: RemoteEvent
+local soundSaveToken = 0 -- 音量の保存：最後の変更だけを送る
 local selectStageRemote = remoteFolder:WaitForChild(Config.RemoteNames.SelectStage) :: RemoteEvent
 local profileRemote = remoteFolder:WaitForChild(Config.RemoteNames.Profile) :: RemoteEvent
 
@@ -139,12 +140,6 @@ local gui = UIController.init({
 	onShockwave = function()
 		AimController.requestShockwave()
 	end,
-	onEndPlay = function()
-		print("[Client] end play")
-		-- サーバーの返事（Finished）が届くまでの間に発射ボタンが押されても撃たないよう、先にセットを解除する
-		LauncherController.cancelSet(false)
-		endPlayRemote:FireServer()
-	end,
 	onCancelSet = function()
 		print("[Client] cancel set")
 		LauncherController.cancelSet()
@@ -157,6 +152,17 @@ local gui = UIController.init({
 		print(`[Client] select stage {stageId}`)
 		CameraController.setScout(false) -- 街が作り直されるので、位置確認は終える（光らせた収集物も消える）
 		selectStageRemote:FireServer(stageId) -- サーバーがアリーナを作り直し、新しいセッション（3発）を始める
+	end,
+	onSoundChanged = function()
+		-- 続けて押したときにまとめるため、最後に変えてから SaveDelay 秒待って送る（サーバーが検証して保存する）
+		soundSaveToken += 1
+		local token = soundSaveToken
+		task.delay(Config.Audio.SaveDelay, function()
+			if token == soundSaveToken then
+				local bgm, se = SoundController.getLevels()
+				setSoundRemote:FireServer(bgm, se, SoundController.isMuted())
+			end
+		end)
 	end,
 	onScout = function(active: boolean)
 		CameraController.setScout(active) -- 図鑑の収集物の位置確認（街の奥まで進むカメラ）
@@ -181,7 +187,13 @@ local function onProfile(value: unknown)
 	if typeof(p.coins) ~= "number" then
 		p.coins = 0
 	end
+	local s = p.sound
+	if typeof(s) ~= "table" or typeof(s.bgm) ~= "number" or typeof(s.se) ~= "number" or typeof(s.muted) ~= "boolean" then
+		p.sound = nil
+	end
 	UIController.setProfile(p :: Types.PublicProfile)
+	-- BGM：参加直後とステージを切り替えた後に、今いるステージの曲へ（同じステージなら流し続ける）
+	SoundController.playBGM(p.stageId)
 end
 profileRemote.OnClientEvent:Connect(onProfile)
 
@@ -245,7 +257,7 @@ end)
 
 -- PC のショートカット：プレイ終了中に R キーでリトライ（結果パネルのリトライボタンと同じ）
 UserInputService.InputBegan:Connect(function(input: InputObject, processed: boolean)
-	if not processed and input.KeyCode == Enum.KeyCode.R then
+	if not processed and input.KeyCode == Config.Keys.Retry.Key then
 		UIController.retry()
 	end
 end)

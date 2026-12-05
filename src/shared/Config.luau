@@ -59,6 +59,15 @@ local Config = {
 		AutoSaveInterval = 120, -- 秒（変更があったプロフィールだけ）
 		ScorePerCoin = 1000, -- 1プレイのベストショット ÷ これ（切り捨て）をコインとして獲得する（100 → 1000：ユーザー指示）
 	},
+
+	-- 音量（プレイヤーごとにサーバーのデータへ保存し、次回もその音量で始める）
+	-- 段階 0〜Levels。BGM は 段階/Levels を BGM のグループに、効果音は MasterVolume × 段階/Levels を効果音のグループに掛ける
+	Audio = {
+		Levels = 10,
+		DefaultBgm = 6, -- うるさいとの指摘で、最初は今までの 6 割
+		DefaultSe = 6,
+		SaveDelay = 0.8, -- 最後に変えてからこの秒数待ってサーバーへ送る（続けて押したときにまとめる）
+	},
 	-- Phase 9：ランキング（ステージ別）。上位 TopCount 人は順位、それ以外は「TOP ◯%」（スコア帯ごとの人数で近似）。
 	-- 参加者が SmallPopulation 人未満のうちは「順位／参加者数」
 	Ranking = {
@@ -653,7 +662,7 @@ local Config = {
 			AimFire = { ja = "③ ねらって発射！", en = "③ Aim and FIRE!" },
 			Destroy = { ja = "壊せ！", en = "DESTROY!" },
 			ShockwaveTap = { ja = "タップで衝撃波！", en = "Tap: SHOCKWAVE!" },
-			ShockwaveClick = { ja = "クリックで衝撃波！", en = "Click: SHOCKWAVE!" },
+			ShockwaveClick = { ja = "クリック（またはSpace）で衝撃波！", en = "Click (or Space): SHOCKWAVE!" },
 			NiceShot = { ja = "ナイス破壊！", en = "Nice destruction!" },
 			NewBest = { ja = "ベスト更新！", en = "NEW BEST!" },
 			FinalResult = { ja = "結果発表！", en = "FINAL RESULT!" },
@@ -663,9 +672,10 @@ local Config = {
 			HintMoveTouch = { ja = "右下の▲ボタンで発射台まで歩くよ", en = "Tap ▲ to walk to the launcher" },
 			HintSetPC = { ja = "右下の▲ボタン（またはEキー）でセット", en = "Press ▲ (or E) to set" },
 			HintSetTouch = { ja = "右下の▲ボタンでセット", en = "Tap ▲ to set" },
-			HintAimPC = { ja = "マウスでねらってクリックで発射（左下のボタン・A/D でも動かせる）・✋でやめる", en = "Aim with the mouse, click to FIRE (or left pad, A/D) · ✋ to cancel" },
+			HintAimPC = { ja = "マウスでねらってクリックで発射（←→で向き・A/Dで位置・Spaceで発射）・Xでやめる", en = "Aim with the mouse, click to FIRE (←→ aim · A/D move · Space fire) · X to cancel" },
 			HintAimTouch = { ja = "左下のボタンで向きと位置 → 🔥で発射・✋でやめる", en = "Left pad: aim → 🔥 FIRE · ✋ to cancel" },
 			HintRetry = { ja = "「もう一度」で再挑戦・右下の✖で閉じる", en = "RETRY to play again · ✖ to close" },
+			HintRetryPC = { ja = "Rで再挑戦・Xで閉じる", en = "R to retry · X to close" },
 			-- ボタンの説明
 			BtnSet = { ja = "セット", en = "SET" },
 			BtnGo = { ja = "発射台へ", en = "GO" },
@@ -673,10 +683,13 @@ local Config = {
 			BtnMove = { ja = "位置", en = "MOVE" },
 			BtnFire = { ja = "発射", en = "FIRE" },
 			BtnShockwave = { ja = "衝撃波", en = "SHOCKWAVE" },
-			BtnEnd = { ja = "ここで終わる", en = "END" }, -- 🏁：プレイを途中で終わらせて結果へ
 			BtnClose = { ja = "閉じる", en = "CLOSE" }, -- ✖：結果のパネルを閉じる（「終了」と紛らわしいので分けた）
 			BtnCancel = { ja = "やめる", en = "CANCEL" },
 			BtnRetry = { ja = "もう一度", en = "RETRY" },
+			-- 音量パネル
+			SoundBgm = { ja = "BGM", en = "Music" },
+			SoundSe = { ja = "効果音", en = "Effects" },
+			SoundMute = { ja = "ミュート", en = "Mute" },
 			-- 結果の内訳
 			RowDestruction = { ja = "破壊", en = "Destroy" },
 			RowChain = { ja = "連鎖", en = "Chain" },
@@ -764,7 +777,6 @@ local Config = {
 			ShotFull = "●", -- 残り弾
 			ShotEmpty = "○", -- 使った弾
 			Retry = "🔁",
-			EndPlay = "🏁",
 		},
 		Colors = {
 			Panel = Color3.fromRGB(20, 24, 34),
@@ -808,33 +820,48 @@ local Config = {
 			GlowColor = Color3.fromRGB(255, 80, 40),
 		},
 		-- 何回目のショットか（「1回目」など。画面の右上。中央上部のコメントの邪魔にならないように）
+		-- 縦の中心を左上のボタンの列（Y 8〜64、中心 36）にそろえる
 		ShotsLeft = {
 			Size = UDim2.fromOffset(130, 34),
-			Position = UDim2.new(1, -16, 0, 8),
+			Position = UDim2.new(1, -16, 0, 19),
 			AnchorPoint = Vector2.new(1, 0),
 		},
-		-- 音の ON/OFF（右上、何回目の下。いつでも押せる。PC は M キーでも切り替え）
+		-- 音量パネル（🔊 の下に開く）
+		SoundPanel = {
+			Width = 270,
+			RowHeight = 40,
+			Gap = 8,
+			BackColor = Color3.fromRGB(15, 20, 30),
+			BackTransparency = 0.1,
+			ButtonColor = Color3.fromRGB(60, 75, 100),
+			BarOnColor = Color3.fromRGB(255, 210, 70),
+			BarOffColor = Color3.fromRGB(60, 65, 80),
+			MuteOnColor = Color3.fromRGB(200, 70, 70),
+			OffsetY = 10, -- 🔊 ボタンの下端からの隙間
+		},
+		-- PC（キーボードあり）だけ、ボタンの右上の角に出すキーの文字（Config.Keys の Label）
+		KeyBadge = {
+			Height = 20,
+			TextSize = 14,
+			TextColor = Color3.fromRGB(255, 220, 80),
+			BackColor = Color3.fromRGB(15, 20, 30),
+			BackTransparency = 0.15,
+		},
+		-- 音の ON/OFF（左上のボタンの列、🎥 の右。いつでも押せる。PC は M キーでも切り替え）
 		MuteButton = {
-			Size = UDim2.fromOffset(44, 44),
-			Position = UDim2.new(1, -16, 0, 50),
-			AnchorPoint = Vector2.new(1, 0),
+			Size = UDim2.fromOffset(56, 56), -- 左上のボタン（StageSelect.ButtonSize）と同じ
+			Position = UDim2.new(0, 204, 0, 8), -- 3つとも見えているとき。実際の X は見えているボタンの数で詰める（UIController.placeMuteButton）
+			AnchorPoint = Vector2.new(0, 0),
 			Color = Color3.fromRGB(40, 50, 70),
 			Transparency = 0.2,
 			OnText = "🔊",
 			OffText = "🔇",
 		},
-		-- 途中終了ボタン（発射ボタンの上。1発以上撃った後の照準中だけ表示）
 		-- セットをやめる（発射ボタンの左。セット中だけ表示）
 		CancelSetButton = {
 			Text = "✋",
 			Size = UDim2.fromOffset(60, 60),
 			Position = UDim2.new(1, -140, 1, -42),
-			AnchorPoint = Vector2.new(1, 1),
-			Color = Color3.fromRGB(70, 80, 100),
-		},
-		EndPlayButton = {
-			Size = UDim2.fromOffset(60, 60),
-			Position = UDim2.new(1, -42, 1, -150), -- 発射ボタンの説明と重ならないように -136 → -150
 			AnchorPoint = Vector2.new(1, 1),
 			Color = Color3.fromRGB(70, 80, 100),
 		},
@@ -961,6 +988,7 @@ local Config = {
 		ScorePopup = "ScorePopup", -- サーバー→クライアント (kind: "Combo"|"Explosion"|"Total", position: Vector3, value: number)
 		SelectStage = "SelectStage", -- クライアント→サーバー (stageId: string)
 		Profile = "Profile", -- サーバー→クライアント (Types.PublicProfile)
+		SetSound = "SetSound", -- クライアント→サーバー (bgm: number, se: number, muted: boolean)。音量の保存
 	},
 
 	-- 演出（クライアント）
@@ -1130,6 +1158,41 @@ local Config = {
 		HighScore = { Id = "rbxasset://sounds/victory.wav", Volume = 0.8, PlaybackSpeed = 1.0, MinInterval = 0.5 },
 		ReflectPitchStep = 0.15, -- 反射のたびに上げるピッチ（1.0 → 1.15 → 1.3 → 1.45）
 		ReflectPitchMax = 2.0,
+	},
+
+	-- PC のキー操作（すべての操作をキーボードでもできるようにする）。Roblox の標準操作
+	-- （WASD・Space で移動とジャンプ、Esc メニュー、Tab プレイヤー一覧、/ チャット）とぶつからないキーにする。
+	-- Label はボタンの説明やヒントに出す文字
+	Keys = {
+		Set = { Key = Enum.KeyCode.E, Label = "E" }, -- 発射台へ歩く・セット（フィールド）
+		TurnLeft = { Key = Enum.KeyCode.Left, Label = "←" }, -- 向き（照準中。マウスで向けている途中でも、押している間はキーが優先）
+		TurnRight = { Key = Enum.KeyCode.Right, Label = "→" },
+		MoveLeft = { Key = Enum.KeyCode.A, Label = "A" }, -- 位置（照準中）
+		MoveRight = { Key = Enum.KeyCode.D, Label = "D" },
+		Fire = { Key = Enum.KeyCode.Space, Label = "Space" }, -- 発射（照準中）・衝撃波（飛行中）。Enter でも同じ
+		Cancel = { Key = Enum.KeyCode.X, Label = "X" }, -- ✋ セットをやめる・結果を閉じる・開いているパネルを閉じる
+		Retry = { Key = Enum.KeyCode.R, Label = "R" }, -- もう一度（プレイ終了中）
+		Mute = { Key = Enum.KeyCode.M, Label = "M" }, -- 音量パネルを開く／閉じる
+		-- 音量パネルを開いている間だけ
+		BgmDown = { Key = Enum.KeyCode.One, Label = "1" },
+		BgmUp = { Key = Enum.KeyCode.Two, Label = "2" },
+		SeDown = { Key = Enum.KeyCode.Three, Label = "3" },
+		SeUp = { Key = Enum.KeyCode.Four, Label = "4" },
+		MuteToggle = { Key = Enum.KeyCode.Zero, Label = "0" }, -- ミュート
+		Stage = { Key = Enum.KeyCode.Q, Label = "Q" }, -- ステージ選択を開く／閉じる（開いている間は 1・2… でステージを選ぶ）
+		Catalog = { Key = Enum.KeyCode.C, Label = "C" }, -- 図鑑を開く／閉じる
+		Scout = { Key = Enum.KeyCode.V, Label = "V" }, -- 🎥 位置確認カメラ
+		Guide = { Key = Enum.KeyCode.H, Label = "H" }, -- スコアの上げ方を開く／閉じる
+	},
+
+	-- BGM（クライアント。ステージごとにループ再生し、切り替えはフェードでつなぐ）。
+	-- AssetId を書き換えるだけで曲を差し替えられる。"rbxassetid://0" または空にすると、そのステージは無音。
+	-- 仮の曲は Creator Store の APM（Roblox がライセンス済みの無料曲）。Creator Store で探した和ロック／アクション曲の ID に差し替える
+	-- 音量は効果音より控えめにする（効果音は MasterVolume 0.5 の下で 0.7〜1.0）
+	BGM = {
+		Stage1_Town = { AssetId = "rbxassetid://1836356253", Volume = 0.3 }, -- 仮：APM「Action Sports」
+		Stage2_Castle = { AssetId = "rbxassetid://1847354862", Volume = 0.35 }, -- 仮：APM「National Rock Anthem Of Japan E」（和ロック）
+		FadeDuration = 0.8, -- ステージを切り替えるときのフェードアウト・フェードインの秒数
 	},
 }
 

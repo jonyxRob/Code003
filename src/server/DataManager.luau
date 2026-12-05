@@ -3,7 +3,7 @@
 -- ・参加時に読み込み、退出時・サーバー終了時・一定間隔（変更があったものだけ）で保存する
 -- ・読み込みに失敗したセッションは保存しない（一時的な障害で既存のデータを初期値で上書きして消さないため）
 -- ・旧形式の BestScore（数値1つ）は、ステージ1「町」の自己ベストへ移す（互換性）
--- 値の検証・加算はすべてサーバーで行う（クライアントからは何も受け取らない）
+-- 値の検証・加算はすべてサーバーで行う（クライアントから受け取るのは音量の設定だけで、範囲を検証して記録する）
 
 local DataStoreService = game:GetService("DataStoreService")
 local HttpService = game:GetService("HttpService")
@@ -12,6 +12,8 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config"))
 
+export type SoundSettings = { Bgm: number, Se: number, Muted: boolean }
+
 export type Profile = {
 	Version: number,
 	BestScores: { [string]: number }, -- ステージ ID → 自己ベスト
@@ -19,6 +21,7 @@ export type Profile = {
 	Catalog: { [string]: boolean }, -- 図鑑：壊したことのある CatalogId
 	Unlocked: { [string]: boolean }, -- 解放済みのステージ（UnlockCost > 0 のもの）
 	SelectedStage: string, -- 最後に選んだステージ（次回はこのステージから）
+	Sound: SoundSettings, -- 音量（段階 0〜Config.Audio.Levels）とミュート
 }
 
 local PROFILE_VERSION = 2
@@ -77,6 +80,7 @@ local function newProfile(): Profile
 		Catalog = {},
 		Unlocked = {},
 		SelectedStage = Config.DefaultStage,
+		Sound = { Bgm = Config.Audio.DefaultBgm, Se = Config.Audio.DefaultSe, Muted = false },
 	}
 end
 
@@ -116,6 +120,9 @@ local function normalize(raw: unknown): Profile
 	if isStage(data.SelectedStage) then
 		profile.SelectedStage = data.SelectedStage
 	end
+	if typeof(data.Sound) == "table" then
+		profile.Sound = DataManager.normalizeSound(data.Sound.Bgm, data.Sound.Se, data.Sound.Muted)
+	end
 	return profile
 end
 
@@ -127,6 +134,7 @@ local function serialize(profile: Profile): { [string]: any }
 		Catalog = table.clone(profile.Catalog),
 		Unlocked = table.clone(profile.Unlocked),
 		SelectedStage = profile.SelectedStage,
+		Sound = table.clone(profile.Sound),
 	}
 end
 
@@ -316,6 +324,36 @@ function DataManager.unlock(player: Player, stageId: string): boolean
 	profile.Unlocked[stageId] = true
 	dirty[player] = true
 	return true
+end
+
+-- 音量の値を検証する（クライアントから届いた値・保存されていた値。段階は 0〜Levels の整数）
+function DataManager.normalizeSound(bgm: unknown, se: unknown, muted: unknown): SoundSettings
+	local levels = Config.Audio.Levels
+	local function level(v: unknown, default: number): number
+		if typeof(v) == "number" and v == v then
+			return math.clamp(math.floor(v + 0.5), 0, levels)
+		end
+		return default
+	end
+	return {
+		Bgm = level(bgm, Config.Audio.DefaultBgm),
+		Se = level(se, Config.Audio.DefaultSe),
+		Muted = muted == true,
+	}
+end
+
+-- 音量を記録する（変わったときだけ保存の対象にする）
+function DataManager.setSound(player: Player, bgm: unknown, se: unknown, muted: unknown)
+	local profile = profiles[player]
+	if not profile then
+		return
+	end
+	local s = DataManager.normalizeSound(bgm, se, muted)
+	local old = profile.Sound
+	if old.Bgm ~= s.Bgm or old.Se ~= s.Se or old.Muted ~= s.Muted then
+		profile.Sound = s
+		dirty[player] = true
+	end
 end
 
 function DataManager.setSelectedStage(player: Player, stageId: string)

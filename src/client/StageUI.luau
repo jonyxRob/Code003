@@ -7,6 +7,7 @@
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config"))
@@ -71,6 +72,35 @@ local function newLabel(name: string, text: string, color: Color3, parent: Insta
 	label.Font = Enum.Font.GothamBold
 	label.Parent = parent
 	return label
+end
+
+-- PC（キーボードあり）だけ、ボタンの右上の角に対応するキー（Config.Keys の Label）を小さく出す。
+-- pad はボタンの UIPadding（その分外へずらす）。UIController も使う
+function StageUI.keyBadge(button: GuiObject, text: string, pad: number?): TextLabel?
+	if not UserInputService.KeyboardEnabled then
+		return nil
+	end
+	local spec = UI.KeyBadge
+	local p = pad or 0
+	local badge = newLabel("KeyBadge", text, spec.TextColor, button)
+	badge.TextScaled = false
+	badge.TextSize = spec.TextSize
+	badge.Font = Enum.Font.GothamBlack
+	badge.BackgroundColor3 = spec.BackColor
+	badge.BackgroundTransparency = spec.BackTransparency
+	badge.AutomaticSize = Enum.AutomaticSize.X
+	badge.Size = UDim2.fromOffset(spec.Height, spec.Height)
+	badge.AnchorPoint = Vector2.new(1, 0)
+	badge.Position = UDim2.new(1, p + 4, 0, -p - 4)
+	badge.ZIndex = button.ZIndex + 1
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, 6)
+	corner.Parent = badge
+	local padding = Instance.new("UIPadding")
+	padding.PaddingLeft = UDim.new(0, 4)
+	padding.PaddingRight = UDim.new(0, 4)
+	padding.Parent = badge
+	return badge
 end
 
 -- ボタンとして作るパネル（押しても何もしないが、後ろの画面やゲームにクリックを通さない）
@@ -229,13 +259,24 @@ local function rebuildStageCards()
 			lock.Position = UDim2.new(0, 6, 0, h * 0.6)
 		end
 		card.Activated:Connect(function()
-			closeStagePanel()
-			local cb = callbacks
-			if not selected and cb then
-				cb.onSelectStage(stage.Id)
-			end
+			StageUI.selectStage(i)
 		end)
+		StageUI.keyBadge(card, tostring(i)) -- PC：数字キーで選べる
 		card.Parent = panel
+	end
+end
+
+-- ステージを選ぶ（カードを押す・ステージ選択が開いている間の数字キー）。今のステージなら閉じるだけ
+function StageUI.selectStage(index: number)
+	local stage = Config.Stages[index]
+	local p = profile
+	if not stage or not p then
+		return
+	end
+	closeStagePanel()
+	local cb = callbacks
+	if stage.Id ~= p.stageId and cb then
+		cb.onSelectStage(stage.Id)
 	end
 end
 
@@ -486,6 +527,56 @@ function StageUI.init(screenGui: ScreenGui, cb: Callbacks)
 	end)
 	scoutButton = scb
 
+	-- PC：キーの文字（cornerButton の UIPadding 6 の分、外へずらす）
+	local K = Config.Keys
+	StageUI.keyBadge(sb, K.Stage.Label, 6)
+	StageUI.keyBadge(cbutton, K.Catalog.Label, 6)
+	StageUI.keyBadge(scb, K.Scout.Label, 6)
+
+	-- PC のキー操作：Q ステージ選択（開いている間は数字キーで選ぶ）・C 図鑑・V 位置確認カメラ。
+	-- 左上のボタンが見えているとき（フィールド）だけ。閉じる X は UIController（StageUI.closePanels）
+	UserInputService.InputBegan:Connect(function(input: InputObject, processed: boolean)
+		if processed then
+			return
+		end
+		local key = input.KeyCode
+		local so = stageOverlay
+		local co = catalogOverlay
+		local stageOpen = so ~= nil and so.Visible
+		if stageOpen then
+			local digit = key.Value - Enum.KeyCode.One.Value + 1
+			if digit >= 1 and digit <= #Config.Stages then
+				StageUI.selectStage(digit)
+				return
+			end
+		end
+		local buttonsShown = sb.Visible
+		if key == K.Stage.Key then
+			if stageOpen then
+				closeStagePanel()
+			elseif buttonsShown then
+				if co and co.Visible then
+					closeCatalog()
+				end
+				openStagePanel()
+			end
+		elseif key == K.Catalog.Key then
+			if co and co.Visible then
+				closeCatalog()
+			elseif buttonsShown then
+				closeStagePanel()
+				openCatalog()
+			end
+		elseif key == K.Scout.Key then
+			if scb.Visible then
+				local c = callbacks
+				if c then
+					c.onScout(not scouting)
+				end
+			end
+		end
+	end)
+
 	-- ステージ選択のパネル
 	local so = newOverlay("StageOverlay", screenGui, closeStagePanel)
 	local sp = newBlockingPanel("StagePanel", so)
@@ -561,6 +652,40 @@ function StageUI.applyLayout(view: Vector2, newPanelScale: number, newButtonScal
 		cp.Size = UDim2.fromOffset(math.min(CAT.PanelWidth, view.X * 0.94 / s), view.Y * CAT.PanelHeightScale / s)
 		setScale(cp, s)
 	end
+end
+
+-- ステージ選択か図鑑が開いているか（音量パネルが数字キーを使わないように）
+function StageUI.isPanelOpen(): boolean
+	local so = stageOverlay
+	local co = catalogOverlay
+	return (so ~= nil and so.Visible) or (co ~= nil and co.Visible)
+end
+
+-- 開いているパネル（ステージ選択・図鑑）を閉じる。閉じたものがあれば true（X キー）
+function StageUI.closePanels(): boolean
+	local closed = false
+	local so = stageOverlay
+	if so and so.Visible then
+		closeStagePanel()
+		closed = true
+	end
+	local co = catalogOverlay
+	if co and co.Visible then
+		closeCatalog()
+		closed = true
+	end
+	return closed
+end
+
+-- 左上の列で今見えているボタンの数（音のボタンをそのすぐ右に置くため）
+function StageUI.visibleButtonCount(): number
+	local n = 0
+	for _, b in { stageButton, catalogButton, scoutButton } do
+		if b and b.Visible then
+			n += 1
+		end
+	end
+	return n
 end
 
 -- 発射台のセット状態（セット中は 🎥 を隠す）

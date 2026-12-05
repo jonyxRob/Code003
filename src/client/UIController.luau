@@ -26,15 +26,16 @@ local Types = require(Shared:WaitForChild("Types"))
 local Locale = require(script.Parent.Locale)
 local SoundController = require(script.Parent.SoundController)
 local StageUI = require(script.Parent.StageUI)
+local SoundUI = require(script.Parent.SoundUI)
 
 export type Callbacks = {
 	onSet: () -> (), -- 発射台をセットする
 	onFire: () -> (),
 	onShockwave: () -> (),
-	onEndPlay: () -> (),
 	onCancelSet: () -> (), -- 発射台のセットをやめる（✋）
 	onRetry: () -> (),
 	onSelectStage: (stageId: string) -> (), -- Phase 9：ステージを切り替える
+	onSoundChanged: () -> (), -- 音量を変えた（保存のため。値は SoundController から読む）
 	onScout: (active: boolean) -> (), -- Phase 9：図鑑の収集物の位置確認カメラ（🎥）を始める／やめる
 }
 
@@ -46,7 +47,7 @@ local LABELS = UI.Labels
 
 local mainButton: TextButton? = nil
 local mainCaption: TextLabel? = nil
-local endPlayButton: TextButton? = nil
+local mainKeyBadge: TextLabel? = nil -- PC：メインボタンのキー（E／Space／X／R）
 local cancelSetButton: TextButton? = nil
 
 -- 画面中央上部のコメント
@@ -91,6 +92,8 @@ local liveShown = 0 -- 表示中の値（目標へ高速でカウントアップ
 -- Phase 7：画面サイズへの対応（applyLayout が画面の大きさ・向きから決める）
 local scoreZone: Frame? = nil
 local muteButtonRef: TextButton? = nil
+local updateSoundButton: () -> () = function() end -- 🔊/🔇 の表示を今の音量に合わせる
+local soundApplied = false -- 保存してあった音量をプロフィールから反映したか（最初の1回だけ）
 local screenGui: ScreenGui? = nil
 local layoutScales: { [string]: UIScale } = {} -- 部品名 → 配置用の UIScale（弾む演出の UIScale とは別）
 local panelScale = 1 -- スコア枠・スコアの上げ方・結果パネルなどの倍率
@@ -193,6 +196,8 @@ local function shotLabel(index: number): string
 end
 
 -- ボタンの下の短い説明
+local keyBadge = StageUI.keyBadge -- PC だけ、ボタンの右上の角にキーを出す
+
 local function newCaption(button: GuiObject): TextLabel
 	local spec = UI.ButtonCaption
 	local caption = newLabel("Caption", "", spec.Color, button)
@@ -226,8 +231,23 @@ end
 -- 表示の更新
 -- ============================================================
 
+-- 音のボタン：左上の列で見えているボタン（🏛 📖 🎥）のすぐ右。プレイ中にそれらが隠れたら左へ詰める
+local function placeMuteButton()
+	local mute = muteButtonRef
+	if not mute then
+		return
+	end
+	local S = UI.StageSelect
+	local step = S.CatalogPosition.X.Offset - S.StagePosition.X.Offset
+	local x = S.StagePosition.X.Offset + step * StageUI.visibleButtonCount()
+	local y = UI.MuteButton.Position.Y.Offset
+	mute.Size = UDim2.fromOffset(UI.MuteButton.Size.X.Offset * buttonScale, UI.MuteButton.Size.Y.Offset * buttonScale)
+	mute.Position = UDim2.fromOffset(x * buttonScale, y * buttonScale)
+end
+
 local function refresh()
 	local isShockwave = currentState == "InFlight" or currentState == "Settling"
+	placeMuteButton()
 
 	-- 右下のメインボタン：発射台へ（自動で歩く）／セット／発射／衝撃波／もう一度（プレイ終了中）
 	local button = mainButton
@@ -251,6 +271,14 @@ local function refresh()
 			caption.Text = Locale.get(captionKey)
 			caption.TextTransparency = if enabled then 0 else 0.4
 		end
+		local badge = mainKeyBadge
+		if badge then
+			local K = Config.Keys
+			badge.Text = if isFinished then (if finalClosed then K.Retry.Label else K.Cancel.Label)
+				elseif isSet then K.Set.Label
+				else K.Fire.Label
+			badge.Visible = enabled
+		end
 		button.Text = if isSet and not launcherNear then UI.SetButton.WalkText else spec.Text
 		button.BackgroundColor3 = spec.Color
 		button.TextColor3 = spec.TextColor
@@ -261,10 +289,6 @@ local function refresh()
 	end
 
 	-- 途中終了：照準中かつ1発以上撃った後だけ
-	local endButton = endPlayButton
-	if endButton then
-		endButton.Visible = currentState == "Aiming" and shotsFired >= 1 and shotsFired < Config.MaxShots
-	end
 
 	-- セットをやめる（✋）：セットしている照準中だけ
 	local cancelButton = cancelSetButton
@@ -292,7 +316,8 @@ local function refresh()
 		-- スマホ横・縦（compactScreen）では閉じた状態から（見出しを押すと開く）
 		local open = if guideOpen ~= nil then guideOpen else (shotsFired == 0 and not launcherReady and not compactScreen)
 		body.Visible = open
-		title.Text = `❓ {Locale.get("GuideTitle")} {if open then "▲" else "▼"}`
+		local keyHint = if UserInputService.KeyboardEnabled then ` [{Config.Keys.Guide.Label}]` else ""
+		title.Text = `❓ {Locale.get("GuideTitle")} {if open then "▲" else "▼"}{keyHint}`
 	end
 
 	-- パネルは対応する状態のあいだだけ
@@ -334,7 +359,7 @@ local function bannerFor(): (string?, Color3, string?)
 		if finalClosed then
 			return nil, colors.Info, nil -- 結果を閉じた後は、右下の 🔁 とその説明だけ
 		end
-		return "FinalResult", colors.Best, "HintRetry"
+		return "FinalResult", colors.Best, if UserInputService.TouchEnabled then "HintRetry" else "HintRetryPC"
 	end
 	return nil, colors.Info, nil
 end
@@ -635,42 +660,30 @@ function applyLayout()
 		button.Position = scaledOffset(fire.Position, bs)
 	end
 	local cancelSpec = UI.CancelSetButton
-	local endSpec = UI.EndPlayButton
 	local cancel = cancelSetButton
-	local endButton = endPlayButton
 	local cancelPos = cancelSpec.Position
-	local endPos = endSpec.Position
 	if portrait then
-		-- 縦向き：メインボタンの上に「やめる」、その上に「ここで終わる」（横に並べると左下の照準のボタンに重なる）
+		-- 縦向き：メインボタンの上に「やめる」（横に並べると左下の照準のボタンに重なる）
 		local gap = R.PortraitStackGap
 		local centerFromRight = -fire.Position.X.Offset + mainSize / 2
 		local cw = cancelSpec.Size.X.Offset
 		local mainTop = -fire.Position.Y.Offset + mainSize
 		local cancelBottom = mainTop + gap
 		cancelPos = UDim2.new(1, -(centerFromRight - cw / 2), 1, -cancelBottom)
-		local endBottom = cancelBottom + cancelSpec.Size.Y.Offset + gap
-		endPos = UDim2.new(1, -(centerFromRight - endSpec.Size.X.Offset / 2), 1, -endBottom)
 	end
 	if cancel then
 		cancel.Size = scaledOffset(cancelSpec.Size, bs)
 		cancel.Position = scaledOffset(cancelPos, bs)
 	end
-	if endButton then
-		endButton.Size = scaledOffset(endSpec.Size, bs)
-		endButton.Position = scaledOffset(endPos, bs)
-	end
 
-	-- 右上：何回目・音
+	-- 右上：何回目／左上の列：音
 	local shots = shotsLabel
 	if shots then
 		shots.Size = scaledOffset(UI.ShotsLeft.Size, bs)
 		shots.Position = scaledOffset(UI.ShotsLeft.Position, bs)
 	end
-	local mute = muteButtonRef
-	if mute then
-		mute.Size = scaledOffset(UI.MuteButton.Size, bs)
-		mute.Position = scaledOffset(UI.MuteButton.Position, bs)
-	end
+	placeMuteButton()
+	SoundUI.setScale(bs)
 
 	-- 左下：照準のボタン（AimController が作る）
 	local gui = screenGui
@@ -770,28 +783,7 @@ function UIController.init(callbacks: Callbacks): ScreenGui
 	buttonScale.Parent = button
 	mainButtonScale = buttonScale
 	mainCaption = newCaption(button)
-
-	-- 途中終了ボタン
-	local endSpec = UI.EndPlayButton
-	local endButton = Instance.new("TextButton")
-	endButton.Name = "EndPlayButton"
-	endButton.Text = LABELS.EndPlay
-	endButton.TextScaled = true
-	endButton.Size = endSpec.Size
-	endButton.Position = endSpec.Position
-	endButton.AnchorPoint = endSpec.AnchorPoint
-	endButton.BackgroundColor3 = endSpec.Color
-	endButton.TextColor3 = COLORS.Text
-	endButton.Visible = false
-	addCorner(endButton, UDim.new(0.5, 0))
-	endButton.Activated:Connect(function()
-		if currentState == "Aiming" then
-			callbacks.onEndPlay()
-		end
-	end)
-	endButton.Parent = gui
-	endPlayButton = endButton
-	newCaption(endButton).Text = Locale.get("BtnEnd")
+	mainKeyBadge = keyBadge(button, Config.Keys.Set.Label) -- 文字は refresh で場面に合わせる
 
 	-- セットをやめるボタン（発射ボタンの左）
 	local cancelSpec = UI.CancelSetButton
@@ -814,6 +806,7 @@ function UIController.init(callbacks: Callbacks): ScreenGui
 	cancelButton.Parent = gui
 	cancelSetButton = cancelButton
 	newCaption(cancelButton).Text = Locale.get("BtnCancel")
+	keyBadge(cancelButton, Config.Keys.Cancel.Label)
 
 	-- 画面中央上部のコメント（大きな文字）と、その下の操作のヒント（小さな文字）
 	local bannerSpec = UI.Banner
@@ -857,7 +850,7 @@ function UIController.init(callbacks: Callbacks): ScreenGui
 	label.Visible = false
 	shotsLabel = label
 
-	-- 音の ON/OFF（右上。いつでも押せる。PC は M キーでも切り替え）
+	-- 音の ON/OFF（左上のボタンの列、🎥 の右。いつでも押せる。PC は M キーでも切り替え）
 	local muteSpec = UI.MuteButton
 	local muteButton = Instance.new("TextButton")
 	muteButton.Name = "MuteButton"
@@ -868,18 +861,55 @@ function UIController.init(callbacks: Callbacks): ScreenGui
 	muteButton.BackgroundColor3 = muteSpec.Color
 	muteButton.BackgroundTransparency = muteSpec.Transparency
 	muteButton.TextColor3 = COLORS.Text
-	addCorner(muteButton, UDim.new(0.5, 0))
+	addCorner(muteButton, UDim.new(0, 12)) -- 左上のボタンと同じ形
+	local mutePadding = Instance.new("UIPadding")
+	mutePadding.PaddingTop = UDim.new(0, 8)
+	mutePadding.PaddingBottom = UDim.new(0, 8)
+	mutePadding.PaddingLeft = UDim.new(0, 8)
+	mutePadding.PaddingRight = UDim.new(0, 8)
+	mutePadding.Parent = muteButton
+	-- PC：照準中はマウスの位置で角度が決まり、ボタンまで動かすと角度が変わる。M キーで開けることを出す
+	keyBadge(muteButton, Config.Keys.Mute.Label, 8)
 	local function updateMuteButton()
-		muteButton.Text = if SoundController.isMuted() then muteSpec.OffText else muteSpec.OnText
+		muteButton.Text = if SoundController.isSilent() then muteSpec.OffText else muteSpec.OnText
 	end
-	local function toggleMute()
-		SoundController.setMuted(not SoundController.isMuted())
+	updateSoundButton = updateMuteButton
+	-- 押すと音量パネル（BGM・効果音・ミュート）。変えた値は少し待ってから保存する（callbacks.onSoundChanged）
+	SoundUI.init(gui, muteButton, function()
 		updateMuteButton()
-	end
-	muteButton.Activated:Connect(toggleMute)
+		callbacks.onSoundChanged()
+	end)
+	muteButton.Activated:Connect(SoundUI.toggle)
+
+	-- PC のキー操作（Config.Keys）：音・✋/✖・スコアの上げ方。
+	-- 発射・衝撃波・向き・位置は AimController、セットは LauncherController、もう一度は init、左上のパネルは StageUI
 	UserInputService.InputBegan:Connect(function(input: InputObject, processed: boolean)
-		if not processed and input.KeyCode == Enum.KeyCode.M then
-			toggleMute()
+		if processed then
+			return
+		end
+		local K = Config.Keys
+		local key = input.KeyCode
+		if key == K.Mute.Key then
+			SoundUI.toggle()
+		elseif key == K.Cancel.Key then
+			-- 開いているパネルがあれば、まずそれを閉じる
+			local closedSound = SoundUI.close()
+			if StageUI.closePanels() or closedSound then
+				return
+			end
+			if currentState == "Aiming" and launcherReady then
+				callbacks.onCancelSet() -- ✋
+			elseif currentState == "Finished" and not finalClosed then
+				finalClosed = true -- ✖ 結果を閉じる
+				refresh()
+			end
+		elseif key == K.Guide.Key then
+			local gp = guidePanel
+			local body = guideBody
+			if gp and gp.Visible then
+				guideOpen = not (body and body.Visible)
+				refresh()
+			end
 		end
 	end)
 	updateMuteButton()
@@ -1113,6 +1143,7 @@ function UIController.showPlayResult(result: Types.PlayResult)
 	retry.Activated:Connect(function()
 		UIController.retry()
 	end)
+	keyBadge(retry, Config.Keys.Retry.Label)
 	retry.Parent = panel
 
 	finalClosed = false
@@ -1122,6 +1153,14 @@ end
 -- Phase 9：サーバーから届いたプロフィール（ステージ選択・図鑑・最終結果の順位の表示）
 function UIController.setProfile(profile: Types.PublicProfile)
 	StageUI.setProfile(profile)
+	placeMuteButton() -- プロフィールが届くと左上のボタンが出る
+	-- 保存してあった音量：最初に届いたときだけ反映する（その後はこの画面で変えた値が正しい）
+	local s = profile.sound
+	if s and not soundApplied then
+		soundApplied = true
+		SoundUI.apply(s.bgm, s.se, s.muted)
+		updateSoundButton()
+	end
 	local label = finalRankLabel
 	if label and label.Parent and finalRankStage == profile.stageId then
 		label.Text = StageUI.rankText(profile.ranks[profile.stageId])

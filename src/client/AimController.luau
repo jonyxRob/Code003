@@ -50,8 +50,10 @@ local onReflect: ((center: Vector3, count: number) -> ())? = nil
 local shockwaveSent = false -- このショットで衝撃波を送ったか（クライアント側の1回制限。最終判定はサーバー）
 local inFlightSince = 0 -- InFlight になった時刻（os.clock）
 
-local leftHeld = false
+local leftHeld = false -- 位置（A/D）
 local rightHeld = false
+local turnLeftHeld = false -- 向き（←/→）
+local turnRightHeld = false
 local pointerMode: "Mouse" | "Touch" | "Pad" = "Mouse"
 local touchAimScreenPos: Vector2? = nil
 local uiTouches: { [InputObject]: boolean } = {} -- UI 上で始まったタッチ（照準に使わない）
@@ -574,6 +576,12 @@ local function createAimPad(gui: ScreenGui)
 		label.TextColor3 = spec.TextColor
 		label.TextStrokeTransparency = 0.3
 		label.Text = Locale.get(key)
+		if UserInputService.KeyboardEnabled then
+			-- PC：キーも出す（向き ←→、位置 A D）
+			local K = Config.Keys
+			local keys = if row == 0 then `{K.TurnLeft.Label}{K.TurnRight.Label}` else `{K.MoveLeft.Label} {K.MoveRight.Label}`
+			label.Text = `{label.Text}\n{keys}`
+		end
 		label.Parent = frame
 	end
 	newPadButton("TurnLeft", spec.TurnLeftText, 0, 0, "TurnLeft")
@@ -642,11 +650,16 @@ local function connectInput()
 			return
 		end
 		local key = input.KeyCode
-		if key == Enum.KeyCode.A or key == Enum.KeyCode.Left then
+		local K = Config.Keys
+		if key == K.MoveLeft.Key then
 			leftHeld = true
-		elseif key == Enum.KeyCode.D or key == Enum.KeyCode.Right then
+		elseif key == K.MoveRight.Key then
 			rightHeld = true
-		elseif key == Enum.KeyCode.Space or key == Enum.KeyCode.Return or key == Enum.KeyCode.KeypadEnter then
+		elseif key == K.TurnLeft.Key then
+			turnLeftHeld = true
+		elseif key == K.TurnRight.Key then
+			turnRightHeld = true
+		elseif key == K.Fire.Key or key == Enum.KeyCode.Return or key == Enum.KeyCode.KeypadEnter then
 			-- 照準中は発射、飛行中は衝撃波
 			if state == "InFlight" then
 				AimController.requestShockwave()
@@ -657,10 +670,15 @@ local function connectInput()
 	end)
 	UserInputService.InputEnded:Connect(function(input: InputObject)
 		local key = input.KeyCode
-		if key == Enum.KeyCode.A or key == Enum.KeyCode.Left then
+		local K = Config.Keys
+		if key == K.MoveLeft.Key then
 			leftHeld = false
-		elseif key == Enum.KeyCode.D or key == Enum.KeyCode.Right then
+		elseif key == K.MoveRight.Key then
 			rightHeld = false
+		elseif key == K.TurnLeft.Key then
+			turnLeftHeld = false
+		elseif key == K.TurnRight.Key then
+			turnRightHeld = false
 		end
 	end)
 	UserInputService.InputChanged:Connect(function(input: InputObject)
@@ -722,6 +740,12 @@ local function onRenderStep(dt: number)
 		local slide = (if rightHeld then 1 else 0) - (if leftHeld then 1 else 0)
 		if slide ~= 0 then
 			setAimX(aimX + slide * Config.AimSlideSpeed * dt)
+		end
+		-- 向き（←/→）：押している間はキーが優先（マウスの位置で上書きしない。マウスを動かすとマウスに戻る）
+		local turn = (if turnRightHeld then 1 else 0) - (if turnLeftHeld then 1 else 0)
+		if turn ~= 0 then
+			pointerMode = "Pad"
+			aimAngle = math.clamp(aimAngle + turn * Config.AimTurnSpeed * dt, -Config.AimAngleMax, Config.AimAngleMax)
 		end
 
 		local camera = Workspace.CurrentCamera
@@ -795,6 +819,8 @@ function AimController.setLauncherReady(ready: boolean)
 		releasePad()
 		leftHeld = false
 		rightHeld = false
+		turnLeftHeld = false
+		turnRightHeld = false
 		updateTargetHighlight(nil)
 	end
 	setVisualsVisible(state == "Aiming" and ready)

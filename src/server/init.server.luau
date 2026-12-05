@@ -51,6 +51,7 @@ local remotes: Types.Remotes = {
 	ScorePopup = makeRemote(Config.RemoteNames.ScorePopup),
 	SelectStage = makeRemote(Config.RemoteNames.SelectStage),
 	Profile = makeRemote(Config.RemoteNames.Profile),
+	SetSound = makeRemote(Config.RemoteNames.SetSound),
 }
 remoteFolder.Parent = ReplicatedStorage
 

@@ -52,6 +52,7 @@ export type PublicProfile = {
 	unlocked: { [string]: boolean },
 	catalog: { [string]: boolean },
 	persistent: boolean, -- 保存できる状態か（DataStore の読み込みに失敗したら false）
+	sound: { bgm: number, se: number, muted: boolean }?, -- 保存してある音量（段階 0〜Config.Audio.Levels）
 }
 
 -- サーバーが持つプレイヤーごとのセッション
@@ -116,6 +117,7 @@ export type Remotes = {
 	ScorePopup: RemoteEvent,
 	SelectStage: RemoteEvent,
 	Profile: RemoteEvent,
+	SetSound: RemoteEvent,
 }
 
 return {}

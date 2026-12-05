@@ -64,6 +64,7 @@ local function buildPublicProfile(player: Player, ranks: { [string]: Types.RankI
 		unlocked = unlocked,
 		catalog = table.clone(profile.Catalog),
 		persistent = DataManager.isPersistent(player),
+		sound = { bgm = profile.Sound.Bgm, se = profile.Sound.Se, muted = profile.Sound.Muted },
 	}
 end
 
@@ -676,6 +677,14 @@ function GameServer.init(r: Remotes)
 	end)
 	r.SelectStage.OnServerEvent:Connect(function(player: Player, stageId: unknown)
 		onSelectStage(player, stageId)
+	end)
+	-- 音量の保存（値は DataManager.setSound で検証する。ゲームの進行・スコアには関係しない）
+	r.SetSound.OnServerEvent:Connect(function(player: Player, bgm: unknown, se: unknown, muted: unknown)
+		local session = sessions[player]
+		if not session or not passRateLimit(player, session, "SetSound") then
+			return
+		end
+		DataManager.setSound(player, bgm, se, muted)
 	end)
 
 	RunService.Heartbeat:Connect(updateShots)

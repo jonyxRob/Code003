@@ -565,7 +565,7 @@ function LauncherController.init(options: Options)
 
 	-- PC：E キーでセット
 	UserInputService.InputBegan:Connect(function(input: InputObject, processed: boolean)
-		if not processed and input.KeyCode == Enum.KeyCode.E then
+		if not processed and input.KeyCode == Config.Keys.Set.Key and state == "Aiming" and not ready then
 			LauncherController.requestSet()
 		end
 	end)
