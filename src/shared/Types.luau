@@ -1,0 +1,94 @@
+--!strict
+-- 型定義（段階4）
+
+-- セッション状態：Idle → Aiming → InFlight → Settling → ShotResult → (Aiming｜Finished)
+export type SessionState = "Idle" | "Aiming" | "InFlight" | "Settling" | "ShotResult" | "Finished"
+
+-- スコアの内訳（4種類と合計。total は常に4つの合計）
+export type ScoreBreakdown = {
+	destruction: number,
+	chain: number,
+	physics: number,
+	target: number,
+	total: number,
+}
+
+-- 1ショットの結果（サーバー→クライアント）
+export type ShotResult = {
+	shotIndex: number, -- 1 から
+	breakdown: ScoreBreakdown,
+	bestBefore: number, -- このショットより前のベスト（自己ベストとの差の表示用。なければ 0）
+	isBest: boolean, -- このショットがここまでのベストか
+	shotsLeft: number,
+}
+
+-- 1プレイの結果（サーバー→クライアント）。ベストショット＝各ショットのスコアの最大値（合計ではない）
+export type PlayResult = {
+	shots: { ShotResult },
+	bestShotIndex: number, -- 0 なら1発も撃っていない
+	bestTotal: number,
+	endedEarly: boolean, -- 途中終了したか
+}
+
+-- サーバーが持つプレイヤーごとのセッション
+export type PlayerSession = {
+	state: SessionState,
+	lastCall: { [string]: number }, -- リモート名 → 最後に受け付けた時刻（os.clock）
+	shotId: number, -- 発射のたびに増やす（古いショットの通知を無視するため）
+	shotsFired: number, -- このプレイで撃った数
+	shotStartedAt: number, -- 発射時刻（os.clock）
+	bulletEnded: boolean,
+	settledFor: number, -- 弾が消えた後、静止が続いている秒数
+	shockwaveUsed: boolean, -- このショットで衝撃波を使ったか
+	shotResults: { ShotResult },
+	bestTotal: number,
+	bestShotIndex: number,
+}
+
+-- 弾の終了理由
+-- MaxReflections：反射回数が上限を超えた／BackWall：奥壁に当たった／Lifetime：生存時間超過
+-- Stalled：速度が閾値以下の状態が続いた／RapidReflections：短時間に連続反射した（壁際の停滞）
+export type BulletEndReason = "MaxReflections" | "BackWall" | "Lifetime" | "Stalled" | "RapidReflections"
+
+-- 球キャストで当たったものの分類
+export type HitKind = "ReflectWall" | "BackWall" | "Other"
+
+export type SphereHit = {
+	kind: HitKind,
+	center: Vector3, -- 接触時の球の中心（法線方向へ ContactSkin だけ押し出し済み）
+	normal: Vector3, -- 反射に使う水平法線（単位ベクトル）
+	distance: number, -- 始点から接触時の中心までの移動距離
+	part: BasePart,
+}
+
+-- Reflection.step の結果
+export type StepResult = {
+	position: Vector3, -- distance だけ進んだ後の球の中心（反射込み。反射壁以外に当たった場合はその接触位置）
+	contact: Vector3?, -- 最後に壁へ接触したときの球の中心（接触なしなら nil）
+	velocity: Vector3, -- 反射後の速度（Y=0）
+	reflections: number, -- このステップで反射した回数
+	endedBy: HitKind?, -- 反射壁以外（奥壁など）に当たって終わった場合の分類
+}
+
+-- Reflection.predictPath の結果
+export type PredictedPath = {
+	points: { Vector3 }, -- 折れ線の頂点（始点を含む）
+	reflections: number,
+	endKind: HitKind?, -- 何に当たって終わったか（何にも当たらず最大長で終わった場合は nil）
+	hitPart: BasePart?, -- 終点で当たったパーツ（反射壁以外。何にも当たらなければ nil）
+}
+
+-- サーバーが生成する RemoteEvent 群
+export type Remotes = {
+	Start: RemoteEvent,
+	Fire: RemoteEvent,
+	StateChanged: RemoteEvent,
+	Effect: RemoteEvent,
+	Shockwave: RemoteEvent,
+	EndPlay: RemoteEvent,
+	ShotResult: RemoteEvent,
+	PlayResult: RemoteEvent,
+	ScorePopup: RemoteEvent,
+}
+
+return {}

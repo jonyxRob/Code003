@@ -1,0 +1,14 @@
+# Rojo のビルド成果物・Studio のプレースファイル（src から生成できる）
+*.rbxl
+*.rbxlx
+*.rbxl.lock
+*.rbxlx.lock
+
+# エディタ・OS
+.vscode/
+.DS_Store
+Thumbs.db
+
+# ローカル設定・秘密情報
+.env
+.claude/settings.local.json
