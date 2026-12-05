@@ -166,6 +166,7 @@ local function resetPlay(session: PlayerSession)
 	session.shotResults = {}
 	session.bestTotal = 0
 	session.bestShotIndex = 0
+	session.newCatalogCount = 0
 end
 
 local function formatBreakdown(b: Types.ScoreBreakdown): string
@@ -203,6 +204,7 @@ local function finishPlay(player: Player, session: PlayerSession, endedEarly: bo
 		stageBest = if profile then profile.BestScores[stageId] or 0 else session.bestTotal,
 		newRecord = improved,
 		coinsEarned = coins,
+		newCatalogCount = session.newCatalogCount,
 	}
 	print(`[GameServer] play finished: best shot #{result.bestShotIndex} = {result.bestTotal} ({#result.shots} shots, endedEarly={endedEarly}) stage={stageId} record={result.stageBest} new={improved} coins+{coins}`)
 	local r = remotes
@@ -533,6 +535,7 @@ local function addPlayer(player: Player)
 		shotResults = {},
 		bestTotal = 0,
 		bestShotIndex = 0,
+		newCatalogCount = 0,
 	}
 end
 
@@ -599,16 +602,22 @@ local function addArena(player: Player, stageId: string): boolean
 		getBullets = function(): Instance?
 			return ctx.bullets
 		end,
-		-- Phase 9：加点の対象になる破壊で、図鑑に登録する（ショット終了時にまとめて知らせる）
-		onScoredDestruction = function(part: BasePart)
-			local catalogId = part:GetAttribute("CatalogId")
+		-- Phase 9：図鑑の収集物を集めたら登録する（ショット終了時にプロフィールをまとめて送る）
+		onCollect = function(hitbox: BasePart): boolean
+			local catalogId = hitbox:GetAttribute("CatalogId")
 			if typeof(catalogId) == "string" and DataManager.collect(player, catalogId) then
 				print(`[GameServer] {player.Name} catalog +{catalogId}`)
 				local pa = arenas[player]
 				if pa then
 					pa.newCatalog = true
 				end
+				local session = sessions[player]
+				if session then
+					session.newCatalogCount += 1 -- 最終結果に「新しく集めた数」として出す
+				end
+				return true
 			end
+			return false
 		end,
 	})
 	arenas[player] = { slot = slot, ctx = ctx, dm = dm, townDirty = false, newCatalog = false }

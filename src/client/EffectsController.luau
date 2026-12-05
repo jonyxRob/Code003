@@ -315,6 +315,30 @@ function EffectsController.wallHit(center: Vector3, count: number)
 end
 
 -- ============================================================
+-- Phase 9：図鑑の収集物
+-- ============================================================
+
+-- 置いてある間：当たり箱の中からきらきらした光の粒を出す（自分のアリーナのものだけ）
+local function decorateCollectible(inst: Instance)
+	if not inst:IsA("BasePart") or not ArenaClient.isMine(inst) or inst:FindFirstChild("CollectibleSparkle") then
+		return
+	end
+	local spec = FX.Collectible
+	local emitter = Instance.new("ParticleEmitter")
+	emitter.Name = "CollectibleSparkle"
+	emitter.Texture = FX.Textures.Spark
+	-- 隅の収集物（反射した弾でしか集まらない）は反射の色
+	emitter.Color = ColorSequence.new(if inst:GetAttribute(ATTR.NeedsReflection) == true then spec.IdleReflectColor else spec.IdleColor)
+	emitter.Size = NumberSequence.new(spec.IdleSize, 0)
+	emitter.Rate = spec.IdleRate
+	emitter.Lifetime = spec.IdleLifetime
+	emitter.Speed = NumberRange.new(1, 3)
+	emitter.SpreadAngle = Vector2.new(180, 180)
+	emitter.LightEmission = 1
+	emitter.Parent = inst
+end
+
+-- ============================================================
 -- 爆発・衝撃波
 -- ============================================================
 
@@ -631,6 +655,10 @@ function EffectsController.init()
 		for _, inst in CollectionService:GetTagged(tag) do
 			watchPart(inst)
 		end
+	end
+	CollectionService:GetInstanceAddedSignal(Config.Tags.Collectible):Connect(decorateCollectible)
+	for _, inst in CollectionService:GetTagged(Config.Tags.Collectible) do
+		decorateCollectible(inst)
 	end
 
 	RunService.RenderStepped:Connect(function(dt: number)

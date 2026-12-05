@@ -1082,7 +1082,12 @@ function UIController.showPlayResult(result: Types.PlayResult)
 		local p = StageUI.getProfile()
 		local info = if p and p.stageId == stageId then p.ranks[stageId] else nil
 		finalRankStage = stageId
-		finalRankLabel = newRow(panel, 91, UI.StageSelect.RankIcon, StageUI.rankText(info), COLORS.Text)
+		finalRankLabel = newRow(panel, 91, `{UI.StageSelect.RankIcon} {Locale.get("RowRanking")}`, StageUI.rankText(info), COLORS.Text)
+		-- このプレイで図鑑に新しく登録した収集物の数（0 のときも出す）
+		local newFinds = num(result.newCatalogCount)
+		newRow(panel, 92, `{UI.StageSelect.CatalogIcon} {Locale.get("RowCatalogNew")}`, `+{newFinds}`, if newFinds > 0 then COLORS.Plus else COLORS.Text)
+		-- 獲得コイン（ベストショットの 1/1000。Config.Data.ScorePerCoin）
+		newRow(panel, 93, `{UI.StageSelect.CoinIcon} {Locale.get("RowCoins")}`, `+{formatNumber(num(result.coinsEarned))}`, COLORS.Best)
 	else
 		finalRankLabel = nil
 	end

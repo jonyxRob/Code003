@@ -1,7 +1,8 @@
 --!strict
 -- アリーナ（道路・歩道・防壁）・街（建物と小物のジオラマ）・ライティングの生成と、街のリセット
 -- Phase 7：テスト用の灰色の箱庭を、本番ステージ「町」のジオラマに作り変えた。
--- ・破壊対象のパーツ（Destructible_* タグ）には、属性 BuildingId と CatalogId（将来の図鑑用）を付ける
+-- ・破壊対象のパーツ（Destructible_* タグ）には、属性 BuildingId を付ける（spec の catalogId は種類の名前としてだけ残す。
+--   Phase 9 の図鑑は、建物ではなく収集物（COLLECTIBLE_DESIGNS）を集める）
 -- ・飾り（Decor）は破壊対象ではない見た目だけのパーツ。破壊対象（または土台）の子に置き、StageWeld ではない溶接で固定する。
 --   当たり判定・クエリ・接触を切り、質量も持たない（Massless）ので、物理と判定の負荷を増やさない。
 --   破壊対象と一緒に飛び、破片の上限（MaxDebris）と寿命（DebrisLifetime）で破壊対象と一緒に消える
@@ -1963,6 +1964,200 @@ local function buildCastleLayout(): { BuildingSpec }
 end
 
 -- ============================================================
+-- Phase 9：図鑑の収集物（小さなお宝）
+-- 見えない当たり箱（タグ Collectible、属性 CatalogId）＋見た目のパーツ。スコア・連鎖・物理には関わらない。
+-- 集まるのは、弾が触れたときと衝撃波が届いたときだけ（DestructionManager）。
+-- 置き場所は、ステージごとの候補（COLLECTIBLE_SPOTS）から、街のリセット（1投）ごとに抽選する
+-- ============================================================
+
+-- 見た目のパーツ。寸法は最終的な stud、cf は足元の中心（地面）からの相対。正面は +Z（発射ライン側）
+type CollectiblePart = { shape: ShapeName, size: Vector3, cf: CFrame, color: Color3, material: Enum.Material? }
+
+local COLLECTIBLE_DESIGNS: { [string]: { CollectiblePart } } = {}
+do
+	local white, black, red, gold = rgb(250, 250, 245), rgb(25, 25, 30), rgb(215, 35, 40), rgb(255, 205, 50)
+	local metal, neon, wood = Enum.Material.Metal, Enum.Material.Neon, Enum.Material.Wood
+
+	-- 町：招き猫・アヒル・プレゼント箱・金塊・ダイヤ・テディベア・おもちゃのロボット・おもちゃのロケット
+	COLLECTIBLE_DESIGNS.ManekiNeko = {
+		{ shape = "Ball", size = Vector3.one * 4, cf = CFrame.new(0, 2, 0), color = white },
+		{ shape = "Ball", size = Vector3.one * 3.2, cf = CFrame.new(0, 4.7, 0.2), color = white },
+		{ shape = "Wedge", size = Vector3.new(0.5, 1, 1), cf = CFrame.new(-0.9, 6.3, 0.2), color = white },
+		{ shape = "Wedge", size = Vector3.new(0.5, 1, 1), cf = CFrame.new(0.9, 6.3, 0.2), color = white },
+		{ shape = "Cylinder", size = Vector3.new(0.4, 3.1, 3.1), cf = CFrame.new(0, 3.3, 0.1), color = red },
+		{ shape = "CylinderZ", size = Vector3.new(0.3, 1.4, 1.4), cf = CFrame.new(0, 2.4, 1.95), color = gold, material = metal },
+		{ shape = "Ball", size = Vector3.one * 1.2, cf = CFrame.new(1.6, 5.4, 0.6), color = white },
+		{ shape = "Block", size = Vector3.new(0.6, 0.18, 0.1), cf = CFrame.new(-0.6, 4.9, 1.78), color = black },
+		{ shape = "Block", size = Vector3.new(0.6, 0.18, 0.1), cf = CFrame.new(0.6, 4.9, 1.78), color = black },
+	}
+	COLLECTIBLE_DESIGNS.RubberDuck = {
+		{ shape = "Ball", size = Vector3.one * 4.2, cf = CFrame.new(0, 2.1, -0.3), color = rgb(255, 220, 40) },
+		{ shape = "Ball", size = Vector3.one * 2.8, cf = CFrame.new(0, 4.6, 0.8), color = rgb(255, 220, 40) },
+		{ shape = "Block", size = Vector3.new(1.3, 0.5, 1.3), cf = CFrame.new(0, 4.3, 2.3), color = rgb(255, 130, 30) },
+		{ shape = "Ball", size = Vector3.one * 0.45, cf = CFrame.new(-0.6, 5, 2.05), color = black },
+		{ shape = "Ball", size = Vector3.one * 0.45, cf = CFrame.new(0.6, 5, 2.05), color = black },
+		{ shape = "Wedge", size = Vector3.new(1, 1.2, 1.2), cf = CFrame.new(0, 3.1, -2.3), color = rgb(255, 220, 40) },
+	}
+	COLLECTIBLE_DESIGNS.GiftBox = {
+		{ shape = "Block", size = Vector3.new(4, 3.6, 4), cf = CFrame.new(0, 1.8, 0), color = rgb(230, 60, 170) },
+		{ shape = "Block", size = Vector3.new(4.1, 3.7, 0.7), cf = CFrame.new(0, 1.8, 0), color = rgb(255, 225, 60) },
+		{ shape = "Block", size = Vector3.new(0.7, 3.7, 4.1), cf = CFrame.new(0, 1.8, 0), color = rgb(255, 225, 60) },
+		{ shape = "Ball", size = Vector3.one * 1.3, cf = CFrame.new(-0.65, 4, 0), color = rgb(255, 225, 60) },
+		{ shape = "Ball", size = Vector3.one * 1.3, cf = CFrame.new(0.65, 4, 0), color = rgb(255, 225, 60) },
+	}
+	COLLECTIBLE_DESIGNS.GoldBars = {
+		{ shape = "Block", size = Vector3.new(1.5, 1, 3.2), cf = CFrame.new(-1.7, 0.5, 0), color = gold, material = metal },
+		{ shape = "Block", size = Vector3.new(1.5, 1, 3.2), cf = CFrame.new(0, 0.5, 0), color = gold, material = metal },
+		{ shape = "Block", size = Vector3.new(1.5, 1, 3.2), cf = CFrame.new(1.7, 0.5, 0), color = gold, material = metal },
+		{ shape = "Block", size = Vector3.new(1.5, 1, 3.2), cf = CFrame.new(-0.85, 1.5, 0), color = gold, material = metal },
+		{ shape = "Block", size = Vector3.new(1.5, 1, 3.2), cf = CFrame.new(0.85, 1.5, 0), color = gold, material = metal },
+		{ shape = "Block", size = Vector3.new(1.5, 1, 3.2), cf = CFrame.new(0, 2.5, 0), color = gold, material = metal },
+	}
+	COLLECTIBLE_DESIGNS.Diamond = {
+		{ shape = "Cylinder", size = Vector3.new(0.8, 3.2, 3.2), cf = CFrame.new(0, 0.4, 0), color = rgb(90, 90, 110), material = metal },
+		{ shape = "Block", size = Vector3.one * 2.8, cf = CFrame.new(0, 3, 0) * CFrame.Angles(math.rad(45), 0, math.rad(45)), color = rgb(110, 235, 255), material = neon },
+	}
+	COLLECTIBLE_DESIGNS.TeddyBear = {
+		{ shape = "Ball", size = Vector3.one * 3.4, cf = CFrame.new(0, 2, 0), color = rgb(165, 110, 65) },
+		{ shape = "Ball", size = Vector3.one * 2.8, cf = CFrame.new(0, 4.5, 0.1), color = rgb(165, 110, 65) },
+		{ shape = "Ball", size = Vector3.one * 1.1, cf = CFrame.new(-1.1, 5.7, 0), color = rgb(165, 110, 65) },
+		{ shape = "Ball", size = Vector3.one * 1.1, cf = CFrame.new(1.1, 5.7, 0), color = rgb(165, 110, 65) },
+		{ shape = "Ball", size = Vector3.one * 1.2, cf = CFrame.new(0, 4.2, 1.25), color = rgb(225, 190, 140) },
+		{ shape = "Ball", size = Vector3.one * 1.3, cf = CFrame.new(-1.6, 2.5, 0.5), color = rgb(165, 110, 65) },
+		{ shape = "Ball", size = Vector3.one * 1.3, cf = CFrame.new(1.6, 2.5, 0.5), color = rgb(165, 110, 65) },
+		{ shape = "Ball", size = Vector3.one * 1.4, cf = CFrame.new(-1, 0.7, 1), color = rgb(165, 110, 65) },
+		{ shape = "Ball", size = Vector3.one * 1.4, cf = CFrame.new(1, 0.7, 1), color = rgb(165, 110, 65) },
+		{ shape = "Cylinder", size = Vector3.new(0.3, 2.6, 2.6), cf = CFrame.new(0, 3.4, 0.1), color = red },
+	}
+	COLLECTIBLE_DESIGNS.ToyRobot = {
+		{ shape = "Block", size = Vector3.new(0.8, 1.6, 0.8), cf = CFrame.new(-0.6, 0.8, 0), color = rgb(110, 115, 125), material = metal },
+		{ shape = "Block", size = Vector3.new(0.8, 1.6, 0.8), cf = CFrame.new(0.6, 0.8, 0), color = rgb(110, 115, 125), material = metal },
+		{ shape = "Block", size = Vector3.new(2.6, 2.2, 1.6), cf = CFrame.new(0, 2.7, 0), color = rgb(70, 140, 230) },
+		{ shape = "Block", size = Vector3.new(0.6, 1.8, 0.6), cf = CFrame.new(-1.7, 2.6, 0), color = rgb(110, 115, 125), material = metal },
+		{ shape = "Block", size = Vector3.new(0.6, 1.8, 0.6), cf = CFrame.new(1.7, 2.6, 0), color = rgb(110, 115, 125), material = metal },
+		{ shape = "Block", size = Vector3.new(1.8, 1.4, 1.4), cf = CFrame.new(0, 4.5, 0), color = rgb(200, 205, 215), material = metal },
+		{ shape = "Block", size = Vector3.new(0.4, 0.3, 0.1), cf = CFrame.new(-0.4, 4.6, 0.72), color = rgb(255, 50, 40), material = neon },
+		{ shape = "Block", size = Vector3.new(0.4, 0.3, 0.1), cf = CFrame.new(0.4, 4.6, 0.72), color = rgb(255, 50, 40), material = neon },
+		{ shape = "Cylinder", size = Vector3.new(1, 0.2, 0.2), cf = CFrame.new(0, 5.7, 0), color = rgb(110, 115, 125), material = metal },
+		{ shape = "Ball", size = Vector3.one * 0.5, cf = CFrame.new(0, 6.3, 0), color = rgb(255, 50, 40), material = neon },
+	}
+	COLLECTIBLE_DESIGNS.ToyRocket = {
+		{ shape = "Cylinder", size = Vector3.new(4, 1.8, 1.8), cf = CFrame.new(0, 2.6, 0), color = white },
+		{ shape = "Ball", size = Vector3.one * 1.8, cf = CFrame.new(0, 4.6, 0), color = red },
+		{ shape = "Block", size = Vector3.new(1, 1.4, 0.3), cf = CFrame.new(-1.3, 1.1, 0), color = red },
+		{ shape = "Block", size = Vector3.new(1, 1.4, 0.3), cf = CFrame.new(1.3, 1.1, 0), color = red },
+		{ shape = "Block", size = Vector3.new(0.3, 1.4, 1), cf = CFrame.new(0, 1.1, -1.3), color = red },
+		{ shape = "Block", size = Vector3.new(0.3, 1.4, 1), cf = CFrame.new(0, 1.1, 1.3), color = red },
+		{ shape = "CylinderZ", size = Vector3.new(0.2, 0.8, 0.8), cf = CFrame.new(0, 3.3, 0.9), color = rgb(90, 200, 255), material = neon },
+		{ shape = "Cylinder", size = Vector3.new(0.4, 1.2, 1.2), cf = CFrame.new(0, 0.4, 0), color = rgb(255, 150, 40), material = neon },
+	}
+
+	-- 城：兜・千両箱・巻物・だるま・刀・小判・扇子・手裏剣
+	COLLECTIBLE_DESIGNS.Kabuto = {
+		{ shape = "Block", size = Vector3.new(3.4, 0.8, 3.4), cf = CFrame.new(0, 0.4, 0), color = rgb(110, 30, 30), material = wood },
+		{ shape = "Cylinder", size = Vector3.new(0.3, 4.8, 4.8), cf = CFrame.new(0, 1.5, 0), color = rgb(35, 40, 60), material = metal },
+		{ shape = "Ball", size = Vector3.one * 3.6, cf = CFrame.new(0, 2.6, 0), color = rgb(35, 40, 60), material = metal },
+		{ shape = "Block", size = Vector3.new(1.2, 0.8, 0.3), cf = CFrame.new(0, 3.3, 1.75), color = gold, material = metal },
+		{ shape = "Block", size = Vector3.new(0.35, 2.6, 0.3), cf = CFrame.new(-0.9, 4.8, 1.5) * CFrame.Angles(0, 0, math.rad(22)), color = gold, material = metal },
+		{ shape = "Block", size = Vector3.new(0.35, 2.6, 0.3), cf = CFrame.new(0.9, 4.8, 1.5) * CFrame.Angles(0, 0, math.rad(-22)), color = gold, material = metal },
+	}
+	COLLECTIBLE_DESIGNS.Senryobako = {
+		{ shape = "Block", size = Vector3.new(4, 2.4, 2.6), cf = CFrame.new(0, 1.2, 0), color = rgb(95, 55, 35), material = wood },
+		{ shape = "Block", size = Vector3.new(4.2, 0.5, 2.8), cf = CFrame.new(0, 2.65, 0), color = rgb(80, 45, 30), material = wood },
+		{ shape = "Block", size = Vector3.new(0.4, 2.95, 2.7), cf = CFrame.new(-1.3, 1.45, 0), color = black, material = metal },
+		{ shape = "Block", size = Vector3.new(0.4, 2.95, 2.7), cf = CFrame.new(1.3, 1.45, 0), color = black, material = metal },
+		{ shape = "Cylinder", size = Vector3.new(0.25, 1.4, 0.9), cf = CFrame.new(-0.7, 3.05, 0.3), color = gold, material = metal },
+		{ shape = "Cylinder", size = Vector3.new(0.25, 1.4, 0.9), cf = CFrame.new(0.5, 3.05, -0.3) * CFrame.Angles(0, math.rad(40), 0), color = gold, material = metal },
+		{ shape = "Cylinder", size = Vector3.new(0.25, 1.4, 0.9), cf = CFrame.new(0, 3.3, 0.1) * CFrame.Angles(0, math.rad(-25), 0), color = gold, material = metal },
+	}
+	COLLECTIBLE_DESIGNS.Makimono = {
+		{ shape = "Block", size = Vector3.new(3.6, 0.1, 3), cf = CFrame.new(0, 0.05, 1.9), color = rgb(245, 235, 205) },
+		{ shape = "CylinderX", size = Vector3.new(4.6, 1.8, 1.8), cf = CFrame.new(0, 0.9, 0), color = rgb(245, 235, 205) },
+		{ shape = "CylinderX", size = Vector3.new(0.4, 2.1, 2.1), cf = CFrame.new(-2.4, 1.05, 0), color = rgb(140, 30, 35), material = wood },
+		{ shape = "CylinderX", size = Vector3.new(0.4, 2.1, 2.1), cf = CFrame.new(2.4, 1.05, 0), color = rgb(140, 30, 35), material = wood },
+		{ shape = "CylinderX", size = Vector3.new(0.3, 1.9, 1.9), cf = CFrame.new(0, 0.9, 0), color = red },
+	}
+	COLLECTIBLE_DESIGNS.Daruma = {
+		{ shape = "Ball", size = Vector3.one * 4.4, cf = CFrame.new(0, 2.2, 0), color = red },
+		{ shape = "CylinderZ", size = Vector3.new(0.3, 2.4, 2.4), cf = CFrame.new(0, 2.7, 1.95), color = white },
+		{ shape = "Ball", size = Vector3.one * 0.55, cf = CFrame.new(-0.5, 2.9, 2.15), color = black },
+		{ shape = "Ball", size = Vector3.one * 0.55, cf = CFrame.new(0.5, 2.9, 2.15), color = black },
+		{ shape = "Block", size = Vector3.new(1.6, 0.3, 0.2), cf = CFrame.new(0, 1.2, 2.05), color = gold, material = metal },
+	}
+	COLLECTIBLE_DESIGNS.Katana = {
+		{ shape = "Block", size = Vector3.new(4.6, 0.4, 1.4), cf = CFrame.new(0, 0.2, 0), color = black },
+		{ shape = "Block", size = Vector3.new(0.4, 2.4, 1.2), cf = CFrame.new(-1.6, 1.4, 0), color = black },
+		{ shape = "Block", size = Vector3.new(0.4, 2.4, 1.2), cf = CFrame.new(1.6, 1.4, 0), color = black },
+		{ shape = "Block", size = Vector3.new(5.2, 0.3, 0.3), cf = CFrame.new(0.4, 2.7, 0), color = rgb(225, 230, 240), material = metal },
+		{ shape = "Block", size = Vector3.new(1.4, 0.35, 0.4), cf = CFrame.new(-2.9, 2.7, 0), color = rgb(60, 30, 30) },
+		{ shape = "CylinderX", size = Vector3.new(0.2, 1, 1), cf = CFrame.new(-2.15, 2.7, 0), color = gold, material = metal },
+	}
+	COLLECTIBLE_DESIGNS.Koban = {
+		{ shape = "Block", size = Vector3.new(4, 0.4, 3), cf = CFrame.new(0, 0.2, 0), color = rgb(120, 70, 40), material = wood },
+		{ shape = "Cylinder", size = Vector3.new(0.3, 2.6, 1.6), cf = CFrame.new(-0.9, 0.55, 0), color = gold, material = metal },
+		{ shape = "Cylinder", size = Vector3.new(0.3, 2.6, 1.6), cf = CFrame.new(-0.9, 0.85, 0) * CFrame.Angles(0, math.rad(12), 0), color = gold, material = metal },
+		{ shape = "Cylinder", size = Vector3.new(0.3, 2.6, 1.6), cf = CFrame.new(0.9, 0.55, 0.2), color = gold, material = metal },
+		{ shape = "Cylinder", size = Vector3.new(0.3, 2.6, 1.6), cf = CFrame.new(0.9, 0.85, 0.2) * CFrame.Angles(0, math.rad(-15), 0), color = gold, material = metal },
+		{ shape = "Cylinder", size = Vector3.new(0.3, 2.6, 1.6), cf = CFrame.new(0.9, 1.15, 0.2) * CFrame.Angles(0, math.rad(8), 0), color = gold, material = metal },
+		{ shape = "CylinderZ", size = Vector3.new(0.3, 2.6, 2.6), cf = CFrame.new(0, 1.7, -0.6), color = gold, material = metal },
+	}
+	COLLECTIBLE_DESIGNS.Sensu = {
+		{ shape = "Block", size = Vector3.new(2, 0.4, 1.2), cf = CFrame.new(0, 0.2, 0), color = black },
+		{ shape = "Ball", size = Vector3.one * 0.6, cf = CFrame.new(0, 0.7, 0.1), color = gold, material = metal },
+	}
+	for k = 0, 6 do
+		local angle = -60 + k * 20
+		table.insert(COLLECTIBLE_DESIGNS.Sensu, {
+			shape = "Block",
+			size = Vector3.new(1.1, 3.8, 0.1),
+			cf = CFrame.new(0, 0.7, 0) * CFrame.Angles(0, 0, math.rad(angle)) * CFrame.new(0, 2, 0),
+			color = if k % 2 == 0 then red else white,
+		})
+	end
+	COLLECTIBLE_DESIGNS.Shuriken = {
+		{ shape = "Block", size = Vector3.new(1.4, 1, 1), cf = CFrame.new(0, 0.5, 0), color = rgb(110, 30, 30), material = wood },
+		{ shape = "Block", size = Vector3.new(4.4, 1, 0.25), cf = CFrame.new(0, 3, 0) * CFrame.Angles(0, 0, math.rad(45)), color = rgb(70, 75, 85), material = metal },
+		{ shape = "Block", size = Vector3.new(4.4, 1, 0.25), cf = CFrame.new(0, 3, 0) * CFrame.Angles(0, 0, math.rad(-45)), color = rgb(70, 75, 85), material = metal },
+		{ shape = "CylinderZ", size = Vector3.new(0.35, 1.2, 1.2), cf = CFrame.new(0, 3, 0), color = rgb(160, 165, 175), material = metal },
+	}
+end
+
+-- 置き場所の候補（ローカル座標。x, z は最終的な stud）。kind は狙い方の種類（ログ・設計の確認用）。
+-- host があれば、そのパーツ（建物 ID ＋パーツ名）の上面に置いて溶接する（建物と一緒に落ちる）。なければ地面に固定する。
+-- ・Corner：反射壁沿いの通路・奥の隅。反射した弾でだけ集まる（属性 NeedsReflection。水色に光る）
+-- ・Inside：建物の中（ガラス・柱・城門を撃ち抜いた先）
+-- ・High：屋根の上（弾は届かない。真下近くで衝撃波を出すと届く）
+type CollectibleSpot = { x: number, z: number, kind: "Corner" | "Inside" | "High", host: { building: string, part: string }? }
+local COLLECTIBLE_SPOTS: { [string]: { CollectibleSpot } } = {
+	Stage1_Town = {
+		{ x = 110, z = -250, kind = "Corner" },
+		{ x = -110, z = -250, kind = "Corner" },
+		{ x = 110, z = -170, kind = "Corner" },
+		{ x = -110, z = -160, kind = "Corner" },
+		{ x = -38, z = -91.5, kind = "Inside" }, -- コンビニの中（棚の手前）
+		{ x = 40, z = -89.5, kind = "Inside" }, -- カフェの中
+		{ x = -68, z = -120, kind = "Inside" }, -- ピロティビル A の1階
+		{ x = 68, z = -120, kind = "Inside" }, -- オフィスビルのガラスのエントランス
+		{ x = -78, z = -216, kind = "Inside" }, -- ピロティビル C の1階
+		{ x = -38, z = -98, kind = "High", host = { building = "Konbini", part = "Roof" } },
+		{ x = 40, z = -96, kind = "High", host = { building = "Cafe", part = "Roof" } },
+		{ x = 0, z = -216, kind = "High", host = { building = "GasStation", part = "Canopy" } },
+	},
+	Stage2_Castle = {
+		{ x = 110, z = -250, kind = "Corner" },
+		{ x = -110, z = -250, kind = "Corner" },
+		{ x = -28, z = -196, kind = "Inside" }, -- 石垣の土台の中（奥の左右）
+		{ x = 28, z = -196, kind = "Inside" },
+		{ x = 0, z = -197, kind = "Inside" }, -- 火薬庫の奥
+		{ x = -28, z = -170, kind = "Inside" }, -- 土台の中（城門の脇の奥）
+		{ x = 28, z = -170, kind = "Inside" },
+		{ x = -80, z = -232, kind = "High", host = { building = "Yagura1", part = "RoofFront" } },
+		{ x = 80, z = -232, kind = "High", host = { building = "Yagura2", part = "RoofFront" } },
+		{ x = 0, z = -143.5, kind = "High", host = { building = "Castle", part = "Deck" } }, -- 土台の上の床の正面
+	},
+}
+
+-- ============================================================
 -- 生成
 -- ============================================================
 
@@ -2579,7 +2774,6 @@ local function buildBuilding(spec: BuildingSpec, town: Model, groundAt: (x: numb
 		part.Transparency = p.transparency or 0
 		part.Reflectance = p.reflectance or 0
 		part:SetAttribute("BuildingId", spec.id)
-		part:SetAttribute("CatalogId", p.catalogId or spec.catalogId)
 		if p.minSupports then
 			part:SetAttribute("MinSupports", p.minSupports)
 		end
@@ -3011,71 +3205,171 @@ local STAGE_RECIPES: { [string]: StageRecipe } = {
 	},
 }
 
--- 図鑑で1つのパーツだけ見せる CatalogId（左右に離れた同じ物を2つとも写すと小さくなるため）
-local CATALOG_SINGLE_PART: { [string]: boolean } = {
-	GoldenShachihoko = true,
-}
+-- Phase 9：図鑑の収集物の雛形（ServerStorage.DSA_Collectibles.<CatalogId>）。足元の中心が原点（Model の Pivot）。
+-- 当たり箱（Hitbox：透明・クエリだけ有効・タグ Collectible・属性 CatalogId）に、見た目のパーツを溶接する。
+-- 見た目は当たり判定・クエリ・接触なし。全体が Massless なので、建物に溶接しても物理は変わらない
+local collectibleTemplates: { [string]: Model } = {}
 
--- Phase 9：図鑑の見た目（ReplicatedStorage.DSA_Catalog.<CatalogId>）。雛形の街から、その CatalogId を持つ
--- パーツ（飾りの子を含む）を最初の建物から複製する。タグ・溶接・光・オーラは外し、すべてアンカーする（見るだけ）
-local function buildCatalogModels(townsByStage: { [string]: Model })
+local function newCollectibleVisual(index: number, p: CollectiblePart, parent: Instance): Part
+	local part = newPart(`Visual{index}`, p.size, p.cf * shapeRotation(p.shape), parent)
+	part.Shape = partTypeOf(p.shape)
+	part.Size = p.size
+	part.Color = p.color
+	part.Material = p.material or Enum.Material.SmoothPlastic
+	part.CanCollide = false
+	part.CanQuery = false
+	part.CanTouch = false
+	part.Massless = true
+	part.CastShadow = part.Material ~= Enum.Material.Neon
+	return part
+end
+
+local function buildCollectibleTemplates()
+	local old = ServerStorage:FindFirstChild("DSA_Collectibles")
+	if old then
+		old:Destroy()
+	end
+	local folder = newFolder("DSA_Collectibles", ServerStorage)
+	local C = Config.Collectibles
+	for _, item in Config.CatalogItems do
+		local design = COLLECTIBLE_DESIGNS[item.Id]
+		assert(design, `StageBuilder: no collectible design for {item.Id}`)
+		local model = Instance.new("Model")
+		model.Name = `Collectible_{item.Id}`
+		local hitbox = newPart("Hitbox", C.HitboxSize, CFrame.new(0, C.HitboxSize.Y / 2, 0), model)
+		hitbox.Transparency = 1
+		hitbox.CanCollide = false
+		hitbox.CanQuery = true -- 弾の接触・衝撃波の判定（GetPartBoundsInRadius）に必要
+		hitbox.CanTouch = false
+		hitbox.Massless = true
+		hitbox.Anchored = true
+		hitbox:SetAttribute("CatalogId", item.Id)
+		CollectionService:AddTag(hitbox, Config.Tags.Collectible)
+		local light = Instance.new("PointLight")
+		light.Color = C.LightColor
+		light.Range = C.LightRange
+		light.Brightness = C.LightBrightness
+		light.Shadows = false
+		light.Parent = hitbox
+		for i, p in design do
+			local part = newCollectibleVisual(i, p, model)
+			part.Anchored = true
+		end
+		model.WorldPivot = CFrame.identity -- 足元の中心（PrimaryPart は設定しない。設定すると Pivot が当たり箱の中心になる）
+		model.Parent = folder
+		collectibleTemplates[item.Id] = model
+	end
+end
+
+-- Phase 9：図鑑の見た目（ReplicatedStorage.DSA_Catalog.<CatalogId>）。収集物の見た目のパーツだけを複製する（見るだけ）
+local function buildCatalogModels()
 	local old = ReplicatedStorage:FindFirstChild("DSA_Catalog")
 	if old then
 		old:Destroy()
 	end
 	local folder = Instance.new("Folder")
 	folder.Name = "DSA_Catalog"
-	local made: { [string]: boolean } = {}
-	for _, stage in Config.Stages do
-		local town = townsByStage[stage.Id]
-		if not town then
+	for _, item in Config.CatalogItems do
+		local template = collectibleTemplates[item.Id]
+		if not template then
+			warn(`[StageBuilder] catalog item {item.Id} has no collectible`)
 			continue
 		end
-		for _, building in town:GetChildren() do
-			local groups: { [string]: { BasePart } } = {}
-			for _, part in building:GetChildren() do
-				local id = part:GetAttribute("CatalogId")
-				if part:IsA("BasePart") and typeof(id) == "string" and not made[id] then
-					groups[id] = groups[id] or {}
-					if not (CATALOG_SINGLE_PART[id] and #groups[id] > 0) then
-						table.insert(groups[id], part)
-					end
-				end
-			end
-			for id, parts in groups do
-				made[id] = true
-				local model = Instance.new("Model")
-				model.Name = id
-				for _, part in parts do
-					local copy = part:Clone()
-					for _, inst in copy:GetDescendants() do
-						if inst:IsA("WeldConstraint") or inst:IsA("Light") or inst:IsA("Highlight") then
-							inst:Destroy()
-						end
-					end
-					for _, inst in { copy :: Instance, table.unpack(copy:GetDescendants()) } do
-						for _, tag in CollectionService:GetTags(inst) do
-							CollectionService:RemoveTag(inst, tag)
-						end
-						if inst:IsA("BasePart") then
-							inst.Anchored = true
-							inst.CanCollide = false
-							inst.CanQuery = false
-							inst.CanTouch = false
-						end
-					end
-					copy.Parent = model
-				end
-				model.Parent = folder
+		local model = Instance.new("Model")
+		model.Name = item.Id
+		for _, part in template:GetChildren() do
+			if part:IsA("BasePart") and part.Name ~= "Hitbox" then
+				part:Clone().Parent = model
 			end
 		end
-	end
-	for _, item in Config.CatalogItems do
-		if not made[item.Id] then
-			warn(`[StageBuilder] catalog item {item.Id} has no parts in {item.Stage}`)
-		end
+		model.Parent = folder
 	end
 	folder.Parent = ReplicatedStorage
+end
+
+-- 街に収集物を置く（街のリセットのたび）。そのステージの収集物を、置き場所の候補から抽選した場所に1つずつ置く。
+-- 屋根の上のものは、その屋根のパーツの子にして溶接する（屋根と一緒に落ち、屋根が消えると一緒に消える）
+local collectibleRandom = Random.new()
+local function placeCollectibles(ctx: ArenaContext, town: Model)
+	local spots = COLLECTIBLE_SPOTS[ctx.stageId]
+	if not spots then
+		return
+	end
+	local recipeGroundAt = STAGE_RECIPES[ctx.stageId].groundAt
+	local order: { CollectibleSpot } = table.clone(spots)
+	for i = #order, 2, -1 do
+		local j = collectibleRandom:NextInteger(1, i)
+		order[i], order[j] = order[j], order[i]
+	end
+	local ground = Instance.new("Model")
+	ground.Name = "Collectibles"
+	local placed: { string } = {}
+	local n = 0
+	for _, item in Config.CatalogItems do
+		if item.Stage ~= ctx.stageId then
+			continue
+		end
+		n += 1
+		local spot = order[n]
+		local template = collectibleTemplates[item.Id]
+		if not spot or not template then
+			warn(`[StageBuilder] no spot for collectible {item.Id} in {ctx.stageId}`)
+			continue
+		end
+		local model = template:Clone()
+		local hostPart: BasePart? = nil
+		local y = Config.FloorTopY
+		local spotHost = spot.host
+		if spotHost then
+			local building = town:FindFirstChild(spotHost.building)
+			local found = if building then building:FindFirstChild(spotHost.part) else nil
+			if found and found:IsA("BasePart") then
+				hostPart = found
+				y = found.Position.Y + found.Size.Y / 2 - ctx.origin.Y
+			else
+				warn(`[StageBuilder] collectible host {spotHost.building}.{spotHost.part} not found`)
+			end
+		else
+			y = recipeGroundAt(spot.x, spot.z)
+		end
+		model:PivotTo(CFrame.new(ctx.origin + Vector3.new(spot.x, y, spot.z)))
+		if spot.kind == "Corner" then
+			-- 隅：反射した弾でだけ集まる（まっすぐでも届く場所なので）。反射の色で光らせる
+			local hitbox = model:FindFirstChild("Hitbox") :: BasePart
+			hitbox:SetAttribute(Config.Attributes.NeedsReflection, true)
+			local light = hitbox:FindFirstChildOfClass("PointLight")
+			if light then
+				light.Color = Config.Collectibles.ReflectLightColor
+			end
+		end
+		local host = hostPart
+		if host then
+			-- 屋根に溶接する：当たり箱を屋根に、見た目を当たり箱に（すべて Massless なので屋根の動きは変わらない）
+			local hitbox = model:FindFirstChild("Hitbox") :: BasePart
+			for _, part in model:GetChildren() do
+				if part:IsA("BasePart") then
+					part.Anchored = false
+					if part ~= hitbox then
+						local weld = Instance.new("WeldConstraint")
+						weld.Part0 = hitbox
+						weld.Part1 = part
+						weld.Parent = part
+					end
+				end
+			end
+			local weld = Instance.new("WeldConstraint")
+			weld.Name = "CollectibleWeld"
+			weld.Part0 = host
+			weld.Part1 = hitbox
+			weld.Parent = hitbox
+			model.Parent = host
+		else
+			model.Parent = ground
+		end
+		table.insert(placed, `{item.Id}@{spot.kind}({spot.x},{spot.z})`)
+	end
+	ground.Parent = town
+	print(`[StageBuilder] collectibles: {table.concat(placed, " ")}`)
 end
 
 -- 起動時に一度だけ：ライティング・空（全員共通）と、ステージごとに原点に作ったアリーナ・遠景・街の雛形
@@ -3112,7 +3406,6 @@ function StageBuilder.build()
 		oldTemplates:Destroy()
 	end
 	local templates = newFolder("DSA_Templates", ServerStorage)
-	local towns: { [string]: Model } = {}
 	for _, stage in Config.Stages do
 		local recipe = STAGE_RECIPES[stage.Id]
 		assert(recipe, `StageBuilder: no recipe for stage {stage.Id}`)
@@ -3124,9 +3417,9 @@ function StageBuilder.build()
 		local town = buildTown(stage.Id, recipe.layout(), recipe.groundAt)
 		town.Parent = stageFolder
 		stageTemplates[stage.Id] = { arena = arena, scenery = scenery, town = town }
-		towns[stage.Id] = town
 	end
-	buildCatalogModels(towns)
+	buildCollectibleTemplates()
+	buildCatalogModels()
 
 	newFolder("Arenas", Workspace)
 end
@@ -3254,6 +3547,7 @@ function StageBuilder.resetTown(ctx: ArenaContext)
 	end
 	local town = ctx.townTemplate:Clone()
 	town.Name = "Town"
+	placeCollectibles(ctx, town) -- Phase 9：図鑑の収集物（置き場所は毎回抽選）
 	makePersistentFor(town, ctx.player)
 	town.Parent = ctx.folder
 	ctx.town = town

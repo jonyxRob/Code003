@@ -174,6 +174,7 @@ local function updateBullet(state: BulletState, dt: number)
 				.. ` actualSpeed={string.format("%.1f", actualSpeed)} setSpeed={string.format("%.1f", state.speed)} age={string.format("%.2f", state.age)}`
 		)
 		state.reflections += reflectionsThisFrame
+		state.part:SetAttribute(Config.Attributes.Reflections, state.reflections) -- Phase 9：隅の収集物の判定用
 		if state.reflections > Config.MaxReflections then
 			endBullet(state, "MaxReflections")
 			return

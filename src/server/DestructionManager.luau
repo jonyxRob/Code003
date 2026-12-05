@@ -23,7 +23,9 @@ export type Options = {
 	getTown: () -> Instance?, -- このプレイヤーの街（リセットで入れ替わる）
 	getWelds: (part: BasePart) -> { WeldConstraint },
 	getBullets: () -> Instance?, -- このプレイヤーの弾の入れ物
-	onScoredDestruction: ((part: BasePart) -> ())?, -- Phase 9：加点の対象になる破壊が起きたとき（図鑑の登録用）
+	-- Phase 9：図鑑の収集物（タグ Collectible の当たり箱）に、弾が触れたか衝撃波が届いたとき。
+	-- 戻り値は「図鑑に新しく登録した」か（演出の出し分け用）。スコアには関与しない
+	onCollect: ((hitbox: BasePart) -> boolean)?,
 }
 
 export type Manager = {
@@ -147,6 +149,10 @@ function DestructionManager.new(opts: Options): Manager
 
 	local function isExplosive(part: BasePart): boolean
 		return CollectionService:HasTag(part, Config.Tags.DestructibleExplosive)
+	end
+
+	local function isCollectible(part: BasePart): boolean
+		return CollectionService:HasTag(part, Config.Tags.Collectible)
 	end
 
 	local function setServerOwned(part: BasePart)
@@ -355,11 +361,6 @@ function DestructionManager.new(opts: Options): Manager
 		-- スコア：破壊スコア・連鎖ボーナス・ターゲットボーナス（物理ボーナスの追跡もここで始まる）
 		local tracker = scoreTracker
 		if tracker then
-			-- Phase 9：図鑑の登録（加点の対象になる破壊だけ。スコアには関与しない）
-			local onScored = opts.onScoredDestruction
-			if onScored then
-				onScored(part)
-			end
 			local building = part:GetAttribute("BuildingId")
 			local p = part.Position
 			local targetBefore = tracker.targetAwarded
@@ -479,6 +480,28 @@ function DestructionManager.new(opts: Options): Manager
 		end
 	end
 
+	-- Phase 9：図鑑の収集物を集める（弾が触れた・衝撃波が届いたときだけ。ショット中だけ）。
+	-- 収集物（当たり箱と見た目）は消すだけで、スコア・連鎖・破片・物理には関わらない。演出も出さない
+	-- （新しく集めた数は、最終結果に出す）
+	-- reflections は、触れた弾（衝撃波なら発動した弾）が壁で反射した回数
+	local function collect(hitbox: BasePart, cause: "Bullet" | "Shockwave", reflections: number)
+		if not scoreTracker or not hitbox.Parent then
+			return
+		end
+		if hitbox:GetAttribute(Config.Attributes.NeedsReflection) == true and reflections < 1 then
+			return -- 隅の収集物は、反射した弾でだけ集まる
+		end
+		local onCollect = opts.onCollect
+		local isNew = if onCollect then onCollect(hitbox) else false
+		local item = hitbox.Parent
+		if item and item:IsA("Model") then
+			item:Destroy()
+		else
+			hitbox:Destroy()
+		end
+		print(`[Destruction] collected {hitbox:GetAttribute("CatalogId")} by {cause} (new={isNew})`)
+	end
+
 	-- 爆発（スクリプト実装。Explosion インスタンスは使わない）
 	local function explode(part: BasePart)
 		fuses[part] = nil
@@ -585,7 +608,29 @@ function DestructionManager.new(opts: Options): Manager
 
 		local newlyDestroyed = 0
 		local pushed = 0
-		for _, hit in Workspace:GetPartBoundsInRadius(center, maxRadius, overlapParams) do
+		-- 衝撃波を出した弾の反射回数（弾の入れ物にある弾の最大。弾は1発ずつ）
+		local reflections = 0
+		local container = opts.getBullets()
+		if container then
+			for _, bullet in container:GetChildren() do
+				local n = bullet:GetAttribute(Config.Attributes.Reflections)
+				if typeof(n) == "number" then
+					reflections = math.max(reflections, n)
+				end
+			end
+		end
+		local hits = Workspace:GetPartBoundsInRadius(center, maxRadius, overlapParams)
+		-- 先に収集物を集める。破壊を先にすると、崩落の連鎖で破片の上限を超え、屋根の上の収集物が屋根ごと消されることがあるため
+		-- （建物の破壊の順番・結果は、収集物を飛ばすだけで変わらない）
+		for _, hit in hits do
+			if isCollectible(hit) and distanceToPart(hit, center) <= Config.Collectibles.ShockwaveRadius then
+				collect(hit, "Shockwave", reflections)
+			end
+		end
+		for _, hit in hits do
+			if isCollectible(hit) then
+				continue
+			end
 			local key = shockwaveTagOf(hit)
 			if key and distanceToPart(hit, center) <= Config.ShockwaveRadiusByTag[key] then
 				if isExplosive(hit) and destroyed[hit] and fuses[hit] ~= nil then
@@ -653,7 +698,16 @@ function DestructionManager.new(opts: Options): Manager
 				local nearest: BasePart? = nil
 				local nearestDist = math.huge
 				for _, hit in Workspace:GetPartBoundsInRadius(center, span + reach, overlapParams) do
-					if not destroyed[hit] and isDestructible(hit) then
+					if isCollectible(hit) then
+						-- 図鑑の収集物：触れたら集める（破壊する1つのパーツの選択には加えない。スコアと弾の動きを変えないため）
+						for _, p in points do
+							if distanceToPart(hit, p) <= reach then
+								local n = bullet:GetAttribute(Config.Attributes.Reflections)
+								collect(hit, "Bullet", if typeof(n) == "number" then n else 0)
+								break
+							end
+						end
+					elseif not destroyed[hit] and isDestructible(hit) then
 						for _, p in points do
 							local d = distanceToPart(hit, p)
 							if d <= reach and d < nearestDist then

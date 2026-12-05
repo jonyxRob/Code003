@@ -33,6 +33,7 @@ export type PlayResult = {
 	stageBest: number?, -- このプレイを反映した後の自己ベスト
 	newRecord: boolean?, -- このプレイで自己ベストを更新した
 	coinsEarned: number?,
+	newCatalogCount: number?, -- このプレイで図鑑に新しく登録した収集物の数
 }
 
 -- Phase 9：ランキング（ステージ別）。position は上位 TopCount 人に入っているときだけ
@@ -66,6 +67,7 @@ export type PlayerSession = {
 	shotResults: { ShotResult },
 	bestTotal: number,
 	bestShotIndex: number,
+	newCatalogCount: number, -- Phase 9：このプレイで図鑑に新しく登録した収集物の数
 }
 
 -- 弾の終了理由

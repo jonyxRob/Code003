@@ -57,7 +57,7 @@ local Config = {
 		SaveRetries = 3,
 		RetryWait = 1, -- 秒
 		AutoSaveInterval = 120, -- 秒（変更があったプロフィールだけ）
-		ScorePerCoin = 100, -- 1プレイのベストショット ÷ これ（切り捨て）をコインとして獲得する
+		ScorePerCoin = 1000, -- 1プレイのベストショット ÷ これ（切り捨て）をコインとして獲得する（100 → 1000：ユーザー指示）
 	},
 	-- Phase 9：ランキング（ステージ別）。上位 TopCount 人は順位、それ以外は「TOP ◯%」（スコア帯ごとの人数で近似）。
 	-- 参加者が SmallPopulation 人未満のうちは「順位／参加者数」
@@ -73,39 +73,38 @@ local Config = {
 			150000, 200000, 250000, 300000, 400000, 500000, 700000, 1000000, 1500000, 2000000,
 		},
 	},
-	-- Phase 9：視覚図鑑（破壊すると、シルエットからカラー表示に変わる）。Id は破壊対象パーツの属性 CatalogId。
-	-- 見た目は StageBuilder が雛形の街から作る（ReplicatedStorage.DSA_Catalog）
+	-- Phase 9：視覚図鑑（集めると、シルエットからカラー表示に変わる）。Id は収集物（タグ Collectible）の属性 CatalogId。
+	-- 収集物は、アリーナの隅・高い所・建物の中に置く小さなお宝。置き場所は1投ごとに抽選する（StageBuilder の候補から）。
+	-- 見た目は StageBuilder が作る（ReplicatedStorage.DSA_Catalog）
 	CatalogItems = {
-		{ Id = "PilotisTower", Stage = "Stage1_Town" },
-		{ Id = "OfficeTower", Stage = "Stage1_Town" },
-		{ Id = "NeonSign", Stage = "Stage1_Town" },
-		{ Id = "WaterTower", Stage = "Stage1_Town" },
-		{ Id = "ConvenienceStore", Stage = "Stage1_Town" },
-		{ Id = "Cafe", Stage = "Stage1_Town" },
-		{ Id = "Goods", Stage = "Stage1_Town" },
-		{ Id = "GasStation", Stage = "Stage1_Town" },
-		{ Id = "PriceSign", Stage = "Stage1_Town" },
-		{ Id = "Drum", Stage = "Stage1_Town" },
-		{ Id = "Car", Stage = "Stage1_Town" },
-		{ Id = "StreetLamp", Stage = "Stage1_Town" },
-		{ Id = "TrafficLight", Stage = "Stage1_Town" },
-		{ Id = "Hydrant", Stage = "Stage1_Town" },
-		{ Id = "VendingMachine", Stage = "Stage1_Town" },
-		{ Id = "Bench", Stage = "Stage1_Town" },
-		{ Id = "Tree", Stage = "Stage1_Town" },
-		{ Id = "GoldenTarget", Stage = "Stage1_Town" },
-		{ Id = "CastleStoneWall", Stage = "Stage2_Castle" },
-		{ Id = "CastleGate", Stage = "Stage2_Castle" },
-		{ Id = "CastleWall", Stage = "Stage2_Castle" },
-		{ Id = "ShojiWindow", Stage = "Stage2_Castle" },
-		{ Id = "CastleRoof", Stage = "Stage2_Castle" },
-		{ Id = "GunpowderKeg", Stage = "Stage2_Castle" },
-		{ Id = "PowderCart", Stage = "Stage2_Castle" },
-		{ Id = "Yagura", Stage = "Stage2_Castle" },
-		{ Id = "StoneLantern", Stage = "Stage2_Castle" },
-		{ Id = "SakuraTree", Stage = "Stage2_Castle" },
-		{ Id = "PineTree", Stage = "Stage2_Castle" },
-		{ Id = "GoldenShachihoko", Stage = "Stage2_Castle" },
+		{ Id = "ManekiNeko", Stage = "Stage1_Town" },
+		{ Id = "RubberDuck", Stage = "Stage1_Town" },
+		{ Id = "GiftBox", Stage = "Stage1_Town" },
+		{ Id = "GoldBars", Stage = "Stage1_Town" },
+		{ Id = "Diamond", Stage = "Stage1_Town" },
+		{ Id = "TeddyBear", Stage = "Stage1_Town" },
+		{ Id = "ToyRobot", Stage = "Stage1_Town" },
+		{ Id = "ToyRocket", Stage = "Stage1_Town" },
+		{ Id = "Kabuto", Stage = "Stage2_Castle" },
+		{ Id = "Senryobako", Stage = "Stage2_Castle" },
+		{ Id = "Makimono", Stage = "Stage2_Castle" },
+		{ Id = "Daruma", Stage = "Stage2_Castle" },
+		{ Id = "Katana", Stage = "Stage2_Castle" },
+		{ Id = "Koban", Stage = "Stage2_Castle" },
+		{ Id = "Sensu", Stage = "Stage2_Castle" },
+		{ Id = "Shuriken", Stage = "Stage2_Castle" },
+	},
+	-- 図鑑の収集物。スコア・連鎖・弾や破片の動きには一切関わらない（置き場所を抽選してもランキングが公平なまま）。
+	-- 集まるのは、弾が直接触れたときと、衝撃波（ShockwaveRadius 以内）を受けたときだけ。爆発・破片・崩落では集まらない。
+	-- 隅の収集物（属性 NeedsReflection）は、壁で1回以上反射した弾が触れたときと、その弾の衝撃波でだけ集まる
+	-- （アリーナの中はどこでもまっすぐ撃って届くため、反射を条件にする）
+	Collectibles = {
+		ShockwaveRadius = 24, -- 衝撃波の中心から収集物の当たり箱の表面まで（屋根の上は、真下近くで衝撃波を出すと届く）
+		HitboxSize = Vector3.new(6, 6, 6), -- 見えない当たり箱（見た目より少し大きめ）
+		LightColor = Color3.fromRGB(255, 230, 150),
+		ReflectLightColor = Color3.fromRGB(120, 230, 255), -- 隅の収集物（反射した弾でしか集まらない）は反射の色で光らせる
+		LightRange = 14,
+		LightBrightness = 1.6,
 	},
 
 	-- Phase 9：ステージ2「日本の城」のアリーナの見た目（寸法・反射壁・発射ラインは町と同じ。見た目だけ和風にする）
@@ -287,6 +286,8 @@ local Config = {
 		FuseUntil = "FuseUntil", -- 導火線が尽きるサーバー時刻（Workspace:GetServerTimeNow 基準）
 		IgnoreDebris = "IgnoreDebris", -- Phase 9：true なら破片の衝突では壊れない（城の床・各層の屋根の床など、上の全部を支える大きなパーツ）
 		ExplosionRadius = "ExplosionRadius", -- Phase 9：このパーツの爆発の半径（number。なければ Config.ExplosionRadius）
+		Reflections = "Reflections", -- Phase 9：サーバーの弾が壁で反射した回数（number）
+		NeedsReflection = "NeedsReflection", -- Phase 9：true の収集物（隅）は、反射した弾が触れるか、その弾の衝撃波でだけ集まる
 	},
 
 	-- カメラ：①照準中（斜め見下ろし）→ ②弾追従（弾の斜め後ろ上空）→ ③街エリアに入ったらパノラマ（少し後ろ上空へ引く）
@@ -672,6 +673,9 @@ local Config = {
 			RowTotal = { ja = "合計", en = "Total" },
 			RowVsBest = { ja = "ベスト比", en = "vs Best" },
 			RowNewBest = { ja = "新記録！", en = "New best!" },
+			RowRanking = { ja = "ランキング", en = "Ranking" },
+			RowCatalogNew = { ja = "新しく集めた", en = "New finds" },
+			RowCoins = { ja = "コイン", en = "Coins" },
 			RowBest = { ja = "ベスト", en = "Best" },
 			RowShot = { ja = "発目", en = "Shot" },
 			-- 発射台の上の矢印
@@ -924,6 +928,7 @@ local Config = {
 		DestructibleFragile = "Destructible_Fragile",
 		DestructibleExplosive = "Destructible_Explosive",
 		DestructibleHighValue = "Destructible_HighValue",
+		Collectible = "Collectible", -- 図鑑の収集物の当たり箱（破壊対象ではない）
 	},
 	CollisionGroups = {
 		Bullet = "Bullet",
@@ -995,6 +1000,14 @@ local Config = {
 			SparkLifetime = NumberRange.new(0.2, 0.45),
 			SparkSize = 1.0,
 			Cleanup = 1.0,
+		},
+		-- 図鑑の収集物：置いてある間はきらきら光る（目印）。集めたときの演出はない（消えるだけ。数は最終結果に出す）
+		Collectible = {
+			IdleColor = Color3.fromRGB(255, 235, 140),
+			IdleReflectColor = Color3.fromRGB(120, 230, 255), -- 隅の収集物（反射した弾でしか集まらない）
+			IdleRate = 6, -- 粒/秒
+			IdleSize = 0.9,
+			IdleLifetime = NumberRange.new(0.6, 1.2),
 		},
 		-- 導火線の予兆：赤く高速点滅しながら黒煙を噴き、小刻みに震える（見た目だけの複製を重ねて表示する）
 		Fuse = {
