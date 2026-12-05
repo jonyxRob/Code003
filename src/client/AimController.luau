@@ -347,12 +347,24 @@ type ShownBullet = {
 local shownBullets: { ShownBullet } = {}
 local bulletVisualFolder: Folder? = nil
 local wallParams: RaycastParams? = nil
+local wallParamsParts: { Instance } = {}
 
--- 反射壁と奥壁だけを対象にした RaycastParams（Arena はリセットしないので一度だけ作る）
+-- 反射壁と奥壁だけを対象にした RaycastParams（Arena はリセットしないので、作ったものを使い回す）。
+-- Phase 9：ステージを切り替えるとアリーナ（壁）が作り直されるので、覚えている壁が消えていたら作り直す
 local function wallOnlyParams(): RaycastParams
 	local existing = wallParams
 	if existing then
-		return existing
+		local stale = false
+		for _, wall in wallParamsParts do
+			if not wall:IsDescendantOf(workspace) then
+				stale = true
+				break
+			end
+		end
+		if not stale then
+			return existing
+		end
+		wallParams = nil
 	end
 	local list = ArenaClient.walls() -- 自分のアリーナの壁だけ
 	local params = RaycastParams.new()
@@ -360,6 +372,7 @@ local function wallOnlyParams(): RaycastParams
 	params.FilterDescendantsInstances = list
 	if #list > 0 then
 		wallParams = params -- 壁が届く前に作った空のものは保存しない
+		wallParamsParts = list
 	end
 	return params
 end

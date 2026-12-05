@@ -285,6 +285,8 @@ local Config = {
 	Attributes = {
 		DestroyedBy = "DestroyedBy", -- 破壊された原因（string）
 		FuseUntil = "FuseUntil", -- 導火線が尽きるサーバー時刻（Workspace:GetServerTimeNow 基準）
+		IgnoreDebris = "IgnoreDebris", -- Phase 9：true なら破片の衝突では壊れない（城の床・各層の屋根の床など、上の全部を支える大きなパーツ）
+		ExplosionRadius = "ExplosionRadius", -- Phase 9：このパーツの爆発の半径（number。なければ Config.ExplosionRadius）
 	},
 
 	-- カメラ：①照準中（斜め見下ろし）→ ②弾追従（弾の斜め後ろ上空）→ ③街エリアに入ったらパノラマ（少し後ろ上空へ引く）

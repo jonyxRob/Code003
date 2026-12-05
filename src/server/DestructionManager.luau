@@ -409,6 +409,9 @@ function DestructionManager.new(opts: Options): Manager
 				if entry.removed or destroyed[other] or not isDestructible(other) then
 					return
 				end
+				if other:GetAttribute(Config.Attributes.IgnoreDebris) == true then
+					return -- Phase 9：上の全部を支える大きなパーツは、破片では壊れない（支え・爆発・衝撃波・弾では壊れる）
+				end
 				local relativeSpeed = (toucher:GetVelocityAtPosition(toucher.Position) - other.AssemblyLinearVelocity).Magnitude
 				if relativeSpeed >= Config.DebrisImpactSpeed then
 					if destroyPart(other, "Debris") then
@@ -489,7 +492,10 @@ function DestructionManager.new(opts: Options): Manager
 			removeDebris(entry) -- 爆発したパーツ自身は消える（確定してから削除）
 		end
 
-		sendEffect("Explosion", center, Config.ExplosionRadius)
+		-- Phase 9：パーツごとの爆発の半径（城の火薬庫など）。なければ共通の値
+		local radiusAttr = part:GetAttribute(Config.Attributes.ExplosionRadius)
+		local radius = if typeof(radiusAttr) == "number" and radiusAttr > 0 then radiusAttr else Config.ExplosionRadius
+		sendEffect("Explosion", center, radius)
 		if not refreshOverlapParams() then
 			return
 		end
@@ -497,7 +503,7 @@ function DestructionManager.new(opts: Options): Manager
 		local newlyDestroyed = 0
 		local pushed = 0
 		explosionPoints = 0
-		for _, hit in Workspace:GetPartBoundsInRadius(center, Config.ExplosionRadius, overlapParams) do
+		for _, hit in Workspace:GetPartBoundsInRadius(center, radius, overlapParams) do
 			if isDestructible(hit) then
 				if isExplosive(hit) and destroyed[hit] and fuses[hit] ~= nil then
 					startFuse(hit, Config.ChainFuse) -- すでに導火線中なら誘爆で早める
@@ -530,8 +536,8 @@ function DestructionManager.new(opts: Options): Manager
 					local half = other.Size / 2
 					local clamped = Vector3.new(math.clamp(lp.X, -half.X, half.X), math.clamp(lp.Y, -half.Y, half.Y), math.clamp(lp.Z, -half.Z, half.Z))
 					local dist = (lp - clamped).Magnitude
-					if dist > Config.ExplosionRadius then
-						print(`[Destruction]   not reached: {other.Parent and other.Parent.Name or "?"}.{other.Name} distance={string.format("%.1f", dist)} > {Config.ExplosionRadius}`)
+					if dist > radius then
+						print(`[Destruction]   not reached: {other.Parent and other.Parent.Name or "?"}.{other.Name} distance={string.format("%.1f", dist)} > {radius}`)
 					end
 				end
 			end

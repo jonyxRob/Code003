@@ -1369,7 +1369,6 @@ local CASTLE_PALETTE = {
 	RoofEdge = rgb(220, 222, 228), -- 瓦の縁の白い線（漆喰）
 	Keg = rgb(140, 45, 32),
 	KegBand = rgb(35, 30, 28),
-	PowderBox = rgb(175, 38, 30),
 	Glow = rgb(255, 70, 40),
 	Gold = rgb(255, 200, 50),
 	LanternStone = rgb(160, 156, 146),
@@ -1382,7 +1381,9 @@ local CASTLE_PALETTE = {
 }
 
 local CASTLE = {
-	Z = -172, -- 城の中心（ローカル座標の Z。街の手前端 −70 と奥壁 −260 の間）
+	Z = -176, -- 城の中心（ローカル座標の Z。街の手前端 −70 と奥壁 −260 の間）
+	-- 天守の倍率（下の寸法はすべて倍率 1 の値。建物の scale として掛ける）。1.5 で高さ約 105・土台 90×69
+	Scale = 1.5,
 	-- 石垣の土台（中は空洞。木の柱4本が上の床を支える）
 	BaseHalfX = 30,
 	BaseHalfZ = 23,
@@ -1400,7 +1401,7 @@ local CASTLE = {
 	PillarOffset = Vector2.new(13, 9),
 	DeckThickness = 2,
 	DeckOverhang = 1,
-	DeckMinSupports = 12, -- 支え（上段の石・まぐさ石・柱の合計 20）がこれを下回ると床が落ちる
+	DeckMinSupports = 8, -- 支え（上段の石・まぐさ石・柱の合計 20）がこれを下回ると床が落ちる（12 だと片側の石垣を撃ち抜いただけで落ちることがあった）
 	-- 天守（下から順に）。halfX・halfZ は壁の外面、bays は1面あたりの柱間の数（正面・側面）
 	Tiers = {
 		{ height = 13, halfX = 23, halfZ = 17, baysFront = 4, baysSide = 3 },
@@ -1417,16 +1418,18 @@ local CASTLE = {
 	EaveMinSupportsRatio = 0.5, -- 各層の屋根の床が落ちる、残りの柱の割合
 	TopRoofHeight = 6.5,
 	RidgeHeight = 1.2,
-	-- 火薬庫（1層目の中央奥）：火薬樽を並べ、火薬箱を両脇に置く
+	-- 火薬庫（石垣の土台の中、城門の奥の地面）：火薬樽を2つだけ置く。
+	-- 地面（土台）に固定するので、床が落ちない限り崩落では火がつかない。弾が届くのは城門の正面付近を通したときだけ。
+	-- 爆発は小さめ（ExplosionRadius）にして、土台の中（奥の石垣・柱）だけを壊し、上の床（約 23 上）には届かないようにする。
+	-- 天守まで崩すには、衝撃波などで支えをさらに減らす必要がある（城門を通すだけで毎回 50万点になっていたため）
 	Magazine = {
-		Center = Vector2.new(0, -8),
-		KegsX = 3,
-		KegsZ = 2,
+		Center = Vector2.new(0, -6),
+		KegsX = 2,
+		KegsZ = 1,
 		KegSpacing = 3.8,
 		KegHeight = 3.2,
 		KegDiameter = 2.8,
-		BoxSize = Vector3.new(3, 2.4, 3),
-		BoxOffsetX = 8.5,
+		ExplosionRadius = 20, -- 爆発の半径（stud。倍率を掛けない実寸。共通の Config.ExplosionRadius は 50）
 	},
 	MagazineLight = { color = rgb(255, 70, 40), range = 30, brightness = 3 },
 	-- 金の鯱鉾（棟の両端に1体ずつ。どちらも黄金ターゲット）
@@ -1435,7 +1438,8 @@ local CASTLE = {
 	ShachiValue = 6000,
 	-- 小物
 	Yagura = { positions = { Vector2.new(-80, -232), Vector2.new(80, -232) } },
-	Carts = { positions = { Vector2.new(-78, -165), Vector2.new(78, -165) } },
+	-- 火薬車：爆発は小さめ（ExplosionRadius。実寸）にして、城の石垣（約 33 先）には届かないようにする（届くと荷車を撃つだけで天守が崩れた）
+	Carts = { positions = { Vector2.new(-78, -165), Vector2.new(78, -165) }, ExplosionRadius = 25 },
 	Lanterns = { positions = { Vector2.new(-34, -100), Vector2.new(34, -100), Vector2.new(-34, -128), Vector2.new(34, -128) } },
 	Sakura = { positions = { Vector2.new(-62, -96), Vector2.new(62, -96), Vector2.new(-56, -134), Vector2.new(56, -134) } },
 	Pines = { positions = { Vector2.new(-58, -206), Vector2.new(58, -206) } },
@@ -1571,6 +1575,7 @@ local function addCastleTier(b: BuildingSpec, index: number, y0: number, support
 		material = Enum.Material.Slate,
 		catalogId = "CastleRoof",
 		baseValue = V.Eave,
+		attributes = { [Config.Attributes.IgnoreDebris] = true }, -- 上の層を全部支えるので、破片では壊れない
 	})
 	addDecor(b, eaveName, "EdgeLine", "Block", Vector3.new(2 * (hx + ov) + 0.2, 0.35, 2 * (hz + ov) + 0.2), CFrame.new(0, top + 0.18, 0), P.RoofEdge, Enum.Material.Plaster)
 	local slopeY = top + CASTLE.EaveThickness
@@ -1685,6 +1690,7 @@ end
 local function castleSpec(): BuildingSpec
 	local hx, hz = CASTLE.BaseHalfX, CASTLE.BaseHalfZ
 	local b = newCastleBuilding("Castle", "CastleStoneWall", 0, CASTLE.Z, Vector3.new(2 * hx + 2, 1, 2 * hz + 2))
+	b.scale = CASTLE.Scale -- 天守の中の寸法・飾り・明かりの範囲をまとめて大きくする
 	local P = CASTLE_PALETTE
 	local V = CASTLE.Value
 	local t = CASTLE.StoneThickness
@@ -1717,6 +1723,7 @@ local function castleSpec(): BuildingSpec
 					material = Enum.Material.Slate,
 					catalogId = "CastleStoneWall",
 					baseValue = V.Stone,
+					attributes = { [Config.Attributes.IgnoreDebris] = true }, -- 石垣は重いので、破片では崩れない（弾・爆発・衝撃波で壊れる）
 				})
 				table.insert(names, name)
 				if row == CASTLE.BaseRows - 1 then
@@ -1773,6 +1780,7 @@ local function castleSpec(): BuildingSpec
 		material = Enum.Material.Slate,
 		catalogId = "CastleStoneWall",
 		baseValue = V.Stone,
+		attributes = { [Config.Attributes.IgnoreDebris] = true },
 	})
 	table.insert(topRow, "Lintel")
 
@@ -1813,9 +1821,11 @@ local function castleSpec(): BuildingSpec
 		material = Enum.Material.Slate,
 		catalogId = "CastleStoneWall",
 		baseValue = V.Deck,
+		attributes = { [Config.Attributes.IgnoreDebris] = true }, -- 天守を全部支えるので、破片では壊れない（支えを失うか爆発で落ちる）
 	})
 
-	-- 火薬庫（1層目の中央奥）：火薬樽と火薬箱（Explosive、CatalogId = GunpowderKeg）。赤い光が格子窓から漏れる
+	-- 火薬庫（土台の中、城門の奥の地面）：火薬樽2つ（Explosive、CatalogId = GunpowderKeg）。
+	-- 地面（土台）に溶接するので、石垣を少し壊したくらいでは火がつかない。城門を破ると赤い光が見える
 	local M = CASTLE.Magazine
 	local kegNames: { string } = {}
 	for ix = 0, M.KegsX - 1 do
@@ -1829,37 +1839,23 @@ local function castleSpec(): BuildingSpec
 				kind = "Explosive",
 				shape = "Cylinder",
 				size = Vector3.new(M.KegHeight, M.KegDiameter, M.KegDiameter),
-				offset = Vector3.new(x, deckTop + M.KegHeight / 2, z),
-				weldTo = { "Deck" },
-				minSupports = 1,
+				offset = Vector3.new(x, M.KegHeight / 2, z),
+				weldTo = { "Base" },
 				color = P.Keg,
 				material = Enum.Material.Wood,
 				catalogId = "GunpowderKeg",
+				attributes = {
+					[Config.Attributes.IgnoreDebris] = true, -- 火薬庫は弾・爆発・衝撃波でだけ火がつく（石垣の破片では誘爆しない）
+					[Config.Attributes.ExplosionRadius] = M.ExplosionRadius, -- 小さめの爆発（土台の中だけ）
+				},
 			})
 			for k, dy in { -0.9, 0.9 } do
-				addDecor(b, name, `Band{k}`, "Cylinder", Vector3.new(0.25, M.KegDiameter + 0.12, M.KegDiameter + 0.12), CFrame.new(x, deckTop + M.KegHeight / 2 + dy, z), P.KegBand, Enum.Material.Metal)
+				addDecor(b, name, `Band{k}`, "Cylinder", Vector3.new(0.25, M.KegDiameter + 0.12, M.KegDiameter + 0.12), CFrame.new(x, M.KegHeight / 2 + dy, z), P.KegBand, Enum.Material.Metal)
 			end
 		end
 	end
-	for _, side in { -1, 1 } do
-		local name = if side < 0 then "PowderBoxL" else "PowderBoxR"
-		local pos = Vector3.new(M.Center.X + side * M.BoxOffsetX, deckTop + M.BoxSize.Y / 2, M.Center.Y)
-		addPart(b, {
-			name = name,
-			kind = "Explosive",
-			shape = "Block",
-			size = M.BoxSize,
-			offset = pos,
-			weldTo = { "Deck" },
-			minSupports = 1,
-			color = P.PowderBox,
-			material = Enum.Material.Wood,
-			catalogId = "GunpowderKeg",
-		})
-		addDecor(b, name, "Lid", "Block", Vector3.new(M.BoxSize.X + 0.2, 0.3, M.BoxSize.Z + 0.2), CFrame.new(pos + Vector3.new(0, M.BoxSize.Y / 2, 0)), P.KegBand, Enum.Material.Wood)
-	end
 	-- 赤く光る火薬の山（飾り）と赤い光
-	addDecor(b, kegNames[1], "Glow", "Block", Vector3.new(M.KegSpacing * M.KegsX, 1.2, M.KegSpacing * M.KegsZ), CFrame.new(M.Center.X, deckTop + 0.6, M.Center.Y), P.Glow, Enum.Material.Neon, 0.35)
+	addDecor(b, kegNames[1], "Glow", "Block", Vector3.new(M.KegSpacing * M.KegsX, 1.2, M.KegSpacing * M.KegsZ), CFrame.new(M.Center.X, 0.6, M.Center.Y), P.Glow, Enum.Material.Neon, 0.35)
 	table.insert(b.lights, { attachTo = kegNames[1], color = CASTLE.MagazineLight.color, range = CASTLE.MagazineLight.range, brightness = CASTLE.MagazineLight.brightness })
 
 	-- 天守（4層）
@@ -1904,7 +1900,7 @@ local function powderCartSpec(id: string, x: number, z: number): BuildingSpec
 	addDecor(b, "Cart", "Shaft", "Block", Vector3.new(0.4, 0.4, 6), CFrame.new(-4.2, 2.2, 0) * CFrame.Angles(0, math.rad(90), 0), P.Wood, Enum.Material.Wood)
 	for k, kx in { -1.7, 1.7 } do
 		local name = `Keg{k}`
-		addPart(b, { name = name, kind = "Explosive", shape = "Cylinder", size = Vector3.new(3, 2.6, 2.6), offset = Vector3.new(kx, 4.2, 0), weldTo = { "Cart" }, minSupports = 1, color = P.Keg, material = Enum.Material.Wood, catalogId = "GunpowderKeg" })
+		addPart(b, { name = name, kind = "Explosive", shape = "Cylinder", size = Vector3.new(3, 2.6, 2.6), offset = Vector3.new(kx, 4.2, 0), weldTo = { "Cart" }, minSupports = 1, color = P.Keg, material = Enum.Material.Wood, catalogId = "GunpowderKeg", attributes = { [Config.Attributes.ExplosionRadius] = CASTLE.Carts.ExplosionRadius } })
 		addDecor(b, name, "Band", "Cylinder", Vector3.new(0.25, 2.72, 2.72), CFrame.new(kx, 4.2, 0), P.KegBand, Enum.Material.Metal)
 	end
 	return b
