@@ -322,6 +322,17 @@ local Config = {
 		PunchFov = 62,
 		PunchTime = 0.15, -- 秒（Base → Punch → Base の往復）
 		Smooth = 8, -- 補間係数（大きいほど速く追いつく）
+		-- 図鑑の収集物の位置確認（フィールドで左上の 🎥 を押す）：街の上空を、手前から奥の壁まで自動で進んで止まる。
+		-- もう一度押すと元の視点に戻る。動いている間は収集物を壁越しでも光らせる（見た目だけ）
+		Scout = {
+			Height = 60, -- 床からの高さ
+			Back = 40, -- 注視点から手前（+Z）へ下がる距離
+			StartZ = -90, -- 注視点の Z（はじめ：街の手前）
+			EndZ = -230, -- 注視点の Z（おわり：奥の壁の手前）
+			Speed = 40, -- stud/s（手前から奥まで約 3.5 秒）
+			HighlightColor = Color3.fromRGB(255, 225, 90),
+			HighlightReflectColor = Color3.fromRGB(120, 230, 255), -- 隅の収集物（反射した弾でしか集まらない）
+		},
 	},
 
 	-- ステージの見た目（Phase 7：アスファルトの道路＋歩道ブロック＋重厚なコンクリート防壁）
@@ -875,6 +886,9 @@ local Config = {
 			ButtonSize = UDim2.fromOffset(56, 56),
 			StagePosition = UDim2.new(0, 12, 0, 8), -- 左上：現在のステージのアイコン（押すとステージ選択）
 			CatalogPosition = UDim2.new(0, 76, 0, 8), -- その右：図鑑
+			ScoutPosition = UDim2.new(0, 140, 0, 8), -- その右：収集物の位置確認のカメラ（フィールドだけ）
+			ScoutIcon = "🎥",
+			ScoutActiveColor = Color3.fromRGB(230, 150, 40), -- カメラが動いている間のボタンの色
 			ButtonColor = Color3.fromRGB(40, 50, 70),
 			ButtonTransparency = 0.15,
 			CardSize = Vector2.new(150, 190),

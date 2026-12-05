@@ -35,6 +35,7 @@ export type Callbacks = {
 	onCancelSet: () -> (), -- 発射台のセットをやめる（✋）
 	onRetry: () -> (),
 	onSelectStage: (stageId: string) -> (), -- Phase 9：ステージを切り替える
+	onScout: (active: boolean) -> (), -- Phase 9：図鑑の収集物の位置確認カメラ（🎥）を始める／やめる
 }
 
 local UIController = {}
@@ -285,7 +286,8 @@ local function refresh()
 	local body = guideBody
 	local title = guideTitle
 	if gp and body and title then
-		gp.Visible = currentState == "Aiming" or currentState == "Idle"
+		-- 3回撃って結果を閉じた後（Finished）も、フィールドにいる間は出しておく
+		gp.Visible = currentState == "Aiming" or currentState == "Idle" or (currentState == "Finished" and finalClosed)
 		-- 自動では1発目の前、セットするまで開く（セット後は左下の照準ボタンと重なるので閉じる）
 		-- スマホ横・縦（compactScreen）では閉じた状態から（見出しを押すと開く）
 		local open = if guideOpen ~= nil then guideOpen else (shotsFired == 0 and not launcherReady and not compactScreen)
@@ -974,7 +976,7 @@ function UIController.init(callbacks: Callbacks): ScreenGui
 	onRetry = callbacks.onRetry
 
 	-- Phase 9：ステージ選択と図鑑（左上）
-	StageUI.init(gui, { onSelectStage = callbacks.onSelectStage })
+	StageUI.init(gui, { onSelectStage = callbacks.onSelectStage, onScout = callbacks.onScout })
 
 	gui.Parent = playerGui
 	screenGui = gui
@@ -1018,7 +1020,13 @@ end
 function UIController.setLauncher(ready: boolean, near: boolean)
 	launcherReady = ready
 	launcherNear = near
+	StageUI.setLauncherReady(ready)
 	refresh()
+end
+
+-- 位置確認カメラ（🎥）が動いているか（ボタンの色）
+function UIController.setScouting(active: boolean)
+	StageUI.setScouting(active)
 end
 
 -- 衝撃波を送った（このショットではもう使えない見た目にする）

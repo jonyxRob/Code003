@@ -114,6 +114,7 @@ scorePopupRemote.OnClientEvent:Connect(function(kind: unknown, position: unknown
 	end
 end)
 
+CameraController.onScoutChanged(UIController.setScouting)
 CameraController.init({
 	getBullet = function(): Vector3?
 		return AimController.getShownBulletPosition()
@@ -155,6 +156,9 @@ local gui = UIController.init({
 	onSelectStage = function(stageId: string)
 		print(`[Client] select stage {stageId}`)
 		selectStageRemote:FireServer(stageId) -- サーバーがアリーナを作り直し、新しいセッション（3発）を始める
+	end,
+	onScout = function(active: boolean)
+		CameraController.setScout(active) -- 図鑑の収集物の位置確認（街の奥まで進むカメラ）
 	end,
 })
 

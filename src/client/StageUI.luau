@@ -14,6 +14,7 @@ local Types = require(Shared:WaitForChild("Types"))
 
 export type Callbacks = {
 	onSelectStage: (stageId: string) -> (),
+	onScout: (active: boolean) -> (), -- 図鑑の収集物の位置確認カメラ（🎥）を始める／やめる
 }
 
 local StageUI = {}
@@ -29,6 +30,9 @@ local callbacks: Callbacks? = nil
 
 local stageButton: TextButton? = nil
 local catalogButton: TextButton? = nil
+local scoutButton: TextButton? = nil
+local scouting = false -- 位置確認カメラが動いているか（ボタンの色）
+local launcherReady = false -- 発射台をセットしている間は 🎥 を出さない
 local catalogBadge: Frame? = nil
 local stageOverlay: TextButton? = nil
 local stagePanel: TextButton? = nil
@@ -404,6 +408,11 @@ local function refresh()
 	if cb then
 		cb.Visible = show
 	end
+	local scb = scoutButton
+	if scb then
+		scb.Visible = show and not launcherReady
+		scb.BackgroundColor3 = if scouting then S.ScoutActiveColor else S.ButtonColor
+	end
 	-- プレイが始まったら（発射後）パネルは閉じる
 	if not show then
 		closeStagePanel()
@@ -467,6 +476,16 @@ function StageUI.init(screenGui: ScreenGui, cb: Callbacks)
 	catalogButton = cbutton
 	catalogBadge = badge
 
+	-- 位置確認カメラ（🎥）：押すと街の上空を奥の壁まで進む。もう一度押すと元の視点に戻る
+	local scb = cornerButton("ScoutButton", S.ScoutIcon, S.ScoutPosition)
+	scb.Activated:Connect(function()
+		local c = callbacks
+		if c then
+			c.onScout(not scouting)
+		end
+	end)
+	scoutButton = scb
+
 	-- ステージ選択のパネル
 	local so = newOverlay("StageOverlay", screenGui, closeStagePanel)
 	local sp = newBlockingPanel("StagePanel", so)
@@ -524,6 +543,11 @@ function StageUI.applyLayout(view: Vector2, newPanelScale: number, newButtonScal
 		cb.Position = scaledOffset(S.CatalogPosition, buttonScale)
 		setScale(cb, buttonScale)
 	end
+	local scb = scoutButton
+	if scb then
+		scb.Position = scaledOffset(S.ScoutPosition, buttonScale)
+		setScale(scb, buttonScale)
+	end
 	local sp = stagePanel
 	if sp then
 		local count = #Config.Stages
@@ -537,6 +561,18 @@ function StageUI.applyLayout(view: Vector2, newPanelScale: number, newButtonScal
 		cp.Size = UDim2.fromOffset(math.min(CAT.PanelWidth, view.X * 0.94 / s), view.Y * CAT.PanelHeightScale / s)
 		setScale(cp, s)
 	end
+end
+
+-- 発射台のセット状態（セット中は 🎥 を隠す）
+function StageUI.setLauncherReady(ready: boolean)
+	launcherReady = ready
+	refresh()
+end
+
+-- 位置確認カメラが動いているか（CameraController から。ボタンの色を変える）
+function StageUI.setScouting(active: boolean)
+	scouting = active
+	refresh()
 end
 
 function StageUI.setState(state: Types.SessionState)

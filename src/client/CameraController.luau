@@ -5,10 +5,12 @@
 -- ②発射後：弾の斜め後ろ上空へ、Smooth で補間しながら追従
 -- ③弾が街エリア（Z < TownFrontZ）に入ったら、少し後ろ上空へ引く（パノラマ。注視点は弾と街の中央の間）
 -- ④弾が消えたら（または Settling・ShotResult になったら）、街全体を映す固定視点（全体表示）
+-- Phase 9：フィールドで 🎥 を押すと、図鑑の収集物の位置確認（街の上空を奥の壁まで進む。収集物を壁越しに光らせる）
 -- 爆発・衝撃波の Effect を受けたら、強めに揺らし（振幅は時間で減衰）、FOV を一瞬絞ってズームインする。
 -- 演出は見た目だけで、ゲームの判定には関係しない
 -- Phase 7：視点の計算はすべて自分のアリーナのローカル座標で行い、最後に原点（ArenaOrigin）を足してワールド座標にする
 
+local CollectionService = game:GetService("CollectionService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
@@ -56,6 +58,47 @@ local punchElapsed: number? = nil -- FOV のズームイン演出の経過時間
 local random = Random.new()
 
 local TOWN_CENTER = Vector3.new(0, Config.FloorTopY, (Config.TownFrontZ + Config.BackWallZ) / 2)
+
+-- 図鑑の収集物の位置確認（🎥）：フィールド（発射台をセットする前）でだけ使える
+local scoutActive = false
+local scoutZ = Config.Camera.Scout.StartZ
+local scoutHighlights: { Highlight } = {}
+
+local function clearScoutHighlights()
+	for _, h in scoutHighlights do
+		h:Destroy()
+	end
+	table.clear(scoutHighlights)
+end
+
+-- 自分のアリーナの収集物を、壁越しでも見えるように光らせる（クライアントだけの見た目）
+local function addScoutHighlights()
+	clearScoutHighlights()
+	local spec = Config.Camera.Scout
+	for _, hitbox in CollectionService:GetTagged(Config.Tags.Collectible) do
+		local item = hitbox.Parent
+		if item and item:IsA("Model") and ArenaClient.isMine(hitbox) then
+			local h = Instance.new("Highlight")
+			h.Name = "ScoutHighlight"
+			local reflect = hitbox:GetAttribute(Config.Attributes.NeedsReflection) == true
+			h.FillColor = if reflect then spec.HighlightReflectColor else spec.HighlightColor
+			h.OutlineColor = h.FillColor
+			h.FillTransparency = 0.35
+			h.OutlineTransparency = 0
+			h.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+			h.Adornee = item
+			h.Parent = item
+			table.insert(scoutHighlights, h)
+		end
+	end
+end
+
+local function scoutCFrame(dt: number): CFrame
+	local spec = Config.Camera.Scout
+	scoutZ = math.max(spec.EndZ, scoutZ - spec.Speed * dt)
+	local eye = Vector3.new(0, Config.FloorTopY + spec.Height, scoutZ + spec.Back)
+	return CFrame.lookAt(eye, Vector3.new(0, Config.FloorTopY, scoutZ))
+end
 
 local function aimCFrame(): CFrame
 	local c = Config.Camera
@@ -107,7 +150,10 @@ local function onRender(dt: number)
 
 	local target: CFrame
 	if mode == "Ground" then
-		target = if isLauncherReady() then aimCFrame() else fieldCFrame()
+		if scoutActive and isLauncherReady() then
+			CameraController.setScout(false) -- 発射台をセットしたら位置確認は終わり
+		end
+		target = if scoutActive then scoutCFrame(dt) elseif isLauncherReady() then aimCFrame() else fieldCFrame()
 	elseif mode == "Overview" then
 		target = overviewCFrame()
 	else
@@ -173,7 +219,38 @@ function CameraController.init(options: Options)
 	RunService:BindToRenderStep(BIND_NAME, Enum.RenderPriority.Camera.Value + 1, onRender)
 end
 
+-- 図鑑の収集物の位置確認（🎥）を始める／やめる。始めると街の手前から奥の壁まで自動で進んで止まる
+local scoutChanged: ((active: boolean) -> ())? = nil
+function CameraController.setScout(active: boolean)
+	if active == scoutActive then
+		return
+	end
+	scoutActive = active
+	if active then
+		scoutZ = Config.Camera.Scout.StartZ
+		addScoutHighlights()
+	else
+		clearScoutHighlights()
+	end
+	local cb = scoutChanged
+	if cb then
+		cb(active)
+	end
+end
+
+function CameraController.isScouting(): boolean
+	return scoutActive
+end
+
+-- 位置確認の開始・終了を知らせる先（ボタンの見た目の更新用）
+function CameraController.onScoutChanged(callback: (active: boolean) -> ())
+	scoutChanged = callback
+end
+
 function CameraController.setState(state: Types.SessionState)
+	if state ~= "Idle" and state ~= "Aiming" and state ~= "Finished" then
+		CameraController.setScout(false)
+	end
 	if state == "Idle" or state == "Aiming" or state == "Finished" then
 		mode = "Ground"
 	elseif state == "InFlight" and mode == "Ground" then
