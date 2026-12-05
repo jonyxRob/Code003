@@ -1,0 +1,600 @@
+--!strict
+-- 演出（クライアント専用。判定・スコアには関与しない）
+-- ・弾：光の尾（Trail）・火花・周囲を照らす光
+-- ・壁反射：光の波紋＋火花＋反射音（反射回数でピッチが上がる）
+-- ・導火線の予兆：赤く高速点滅しながら黒煙を噴き、小刻みに震える（サーバーが付ける属性 FuseUntil を見る）
+-- ・大爆発：膨張して消える火球・黒煙・火の粉・一瞬の光＋爆発音
+-- ・衝撃波：ドーム・床のリング・2重の光の衝撃リング・砂煙・画面フラッシュ＋重低音
+-- ・材質別の破壊：ガラス片（Fragile）・土煙（Normal。床への着地時も）・金色の光粒子（HighValue）＋効果音
+--   （サーバーが付ける属性 DestroyedBy を見る）
+-- 値はすべて Config.Effects / Config.Sounds
+
+local CollectionService = game:GetService("CollectionService")
+local Debris = game:GetService("Debris")
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+local Workspace = game:GetService("Workspace")
+
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Config = require(Shared:WaitForChild("Config"))
+
+local SoundController = require(script.Parent.SoundController)
+
+local FX = Config.Effects
+local ATTR = Config.Attributes
+
+local EffectsController = {}
+
+type FuseShell = {
+	shell: Part,
+	untilTime: number, -- サーバー時刻
+}
+
+type LandingTrack = {
+	lastY: number,
+	maxFall: number,
+	startedAt: number,
+}
+
+local fxFolder: Folder? = nil
+local flashFrame: Frame? = nil
+local watched: { [BasePart]: boolean } = setmetatable({}, { __mode = "k" }) :: any
+local shells: { [BasePart]: FuseShell } = {}
+local landings: { [BasePart]: LandingTrack } = {}
+local random = Random.new()
+
+-- ============================================================
+-- 部品
+-- ============================================================
+
+local function folder(): Instance
+	local f = fxFolder
+	if f and f.Parent then
+		return f
+	end
+	local camera = Workspace.CurrentCamera
+	local newFolder = Instance.new("Folder")
+	newFolder.Name = "DSA_Effects"
+	newFolder.Parent = camera
+	fxFolder = newFolder
+	return newFolder
+end
+
+local function newFxPart(name: string, shape: Enum.PartType, color: Color3): Part
+	local part = Instance.new("Part")
+	part.Name = name
+	part.Shape = shape
+	part.Anchored = true
+	part.CanCollide = false
+	part.CanQuery = false
+	part.CanTouch = false
+	part.CastShadow = false
+	part.Material = Enum.Material.Neon
+	part.Color = color
+	part.Size = Vector3.one
+	part.Parent = folder()
+	return part
+end
+
+-- 見えない土台パーツを置いて、粒子を一度に出す
+type BurstSpec = {
+	texture: string,
+	color: ColorSequence,
+	count: number,
+	size: NumberSequence,
+	speed: NumberRange,
+	lifetime: NumberRange,
+	spread: Vector2?,
+	acceleration: Vector3?,
+	lightEmission: number?,
+	drag: number?,
+	transparency: NumberSequence?,
+}
+
+local function burst(position: Vector3, spec: BurstSpec, cleanup: number)
+	local anchor = newFxPart("Burst", Enum.PartType.Block, Color3.new())
+	anchor.Transparency = 1
+	anchor.Size = Vector3.one * 0.2
+	anchor.CFrame = CFrame.new(position)
+	local attachment = Instance.new("Attachment")
+	attachment.Parent = anchor
+	local emitter = Instance.new("ParticleEmitter")
+	emitter.Enabled = false
+	emitter.Texture = spec.texture
+	emitter.Color = spec.color
+	emitter.Size = spec.size
+	emitter.Speed = spec.speed
+	emitter.Lifetime = spec.lifetime
+	emitter.SpreadAngle = spec.spread or Vector2.new(180, 180)
+	emitter.Acceleration = spec.acceleration or Vector3.zero
+	emitter.LightEmission = spec.lightEmission or 0
+	emitter.Drag = spec.drag or 0
+	emitter.Transparency = spec.transparency or NumberSequence.new(0, 1)
+	emitter.RotSpeed = NumberRange.new(-180, 180)
+	emitter.Rotation = NumberRange.new(0, 360)
+	emitter.Parent = attachment
+	emitter:Emit(spec.count)
+	Debris:AddItem(anchor, cleanup)
+end
+
+local function tween(instance: Instance, time: number, goal: { [string]: any }, style: Enum.EasingStyle?, direction: Enum.EasingDirection?)
+	TweenService:Create(instance, TweenInfo.new(time, style or Enum.EasingStyle.Quad, direction or Enum.EasingDirection.Out), goal):Play()
+end
+
+local function rangeScaled(r: NumberRange, scale: number): NumberRange
+	return NumberRange.new(r.Min * scale, r.Max * scale)
+end
+
+local function sizeRange(r: NumberRange): NumberSequence
+	return NumberSequence.new({
+		NumberSequenceKeypoint.new(0, r.Min),
+		NumberSequenceKeypoint.new(1, r.Max),
+	})
+end
+
+-- 床と平行なリングが広がって消える（短い棒をつないで描き、毎フレーム半径を更新する）
+local function expandingRing(center: Vector3, startRadius: number, endRadius: number, time: number, width: number, color: Color3, delay: number)
+	local segments: { Part } = {}
+	local n = 32
+	for i = 1, n do
+		local part = newFxPart("ShockRing", Enum.PartType.Block, color)
+		part.Transparency = 1
+		segments[i] = part
+	end
+	local elapsed = -delay
+	local conn: RBXScriptConnection
+	conn = RunService.RenderStepped:Connect(function(dt: number)
+		elapsed += dt
+		if elapsed < 0 then
+			return
+		end
+		local t = math.min(1, elapsed / time)
+		local eased = 1 - (1 - t) * (1 - t)
+		local radius = startRadius + (endRadius - startRadius) * eased
+		local chord = 2 * radius * math.sin(math.pi / n) + width * 0.5
+		for i, part in segments do
+			local a = (i - 0.5) / n * 2 * math.pi
+			local pos = center + Vector3.new(math.cos(a) * radius, 0, math.sin(a) * radius)
+			local tangent = Vector3.new(-math.sin(a), 0, math.cos(a))
+			part.Size = Vector3.new(width, width * 0.4, chord)
+			part.CFrame = CFrame.lookAt(pos, pos + tangent)
+			part.Transparency = t
+		end
+		if t >= 1 then
+			conn:Disconnect()
+			for _, part in segments do
+				part:Destroy()
+			end
+		end
+	end)
+end
+
+local function screenFlash()
+	local frame = flashFrame
+	if not frame then
+		return
+	end
+	local spec = FX.ScreenFlash
+	frame.BackgroundColor3 = spec.StartColor
+	frame.BackgroundTransparency = spec.StartTransparency
+	frame.Visible = true
+	tween(frame, spec.Time, { BackgroundColor3 = spec.EndColor, BackgroundTransparency = 1 })
+end
+
+-- パーツの下面の高さ（回転を考慮した外接箱の下端）
+local function bottomOf(part: BasePart): number
+	local cf = part.CFrame
+	local s = part.Size
+	local extent = math.abs(cf.RightVector.Y) * s.X + math.abs(cf.UpVector.Y) * s.Y + math.abs(cf.LookVector.Y) * s.Z
+	return cf.Position.Y - extent / 2
+end
+
+local function hasTag(part: Instance, tag: string): boolean
+	return CollectionService:HasTag(part, tag)
+end
+
+-- ============================================================
+-- 弾
+-- ============================================================
+
+-- 表示用の弾に、光の尾・火花・光を付ける
+function EffectsController.decorateBullet(ball: BasePart)
+	local spec = FX.Bullet
+	local half = spec.TrailWidth / 2
+	local a0 = Instance.new("Attachment")
+	a0.Position = Vector3.new(0, half, 0)
+	a0.Parent = ball
+	local a1 = Instance.new("Attachment")
+	a1.Position = Vector3.new(0, -half, 0)
+	a1.Parent = ball
+
+	local trail = Instance.new("Trail")
+	trail.Attachment0 = a0
+	trail.Attachment1 = a1
+	trail.Lifetime = spec.TrailLifetime
+	trail.FaceCamera = true
+	trail.LightEmission = 1
+	trail.Color = ColorSequence.new(spec.TrailColorStart, spec.TrailColorEnd)
+	trail.Transparency = NumberSequence.new(0.05, 1)
+	trail.WidthScale = NumberSequence.new(1, 0.2)
+	trail.Parent = ball
+
+	local center = Instance.new("Attachment")
+	center.Parent = ball
+	local sparks = Instance.new("ParticleEmitter")
+	sparks.Texture = FX.Textures.Spark
+	sparks.Rate = spec.SparkRate
+	sparks.Color = ColorSequence.new(spec.SparkColor)
+	sparks.Size = NumberSequence.new(spec.SparkSize, 0)
+	sparks.Lifetime = spec.SparkLifetime
+	sparks.Speed = spec.SparkSpeed
+	sparks.SpreadAngle = Vector2.new(180, 180)
+	sparks.LightEmission = 1
+	sparks.Parent = center
+
+	local light = Instance.new("PointLight")
+	light.Color = spec.LightColor
+	light.Range = spec.LightRange
+	light.Brightness = spec.LightBrightness
+	light.Parent = ball
+end
+
+-- 壁反射：壁面に光の波紋＋火花、反射音（count 回目の反射でピッチを上げる）
+function EffectsController.wallHit(center: Vector3, count: number)
+	local spec = FX.WallHit
+	local side = if center.X >= 0 then 1 else -1
+	local wallX = side * (Config.ArenaHalfWidth - 0.2)
+	local pos = Vector3.new(wallX, center.Y, center.Z)
+
+	-- Cylinder の軸は X：そのまま置くと壁（YZ 平面）に沿った円盤になる
+	local ripple = newFxPart("WallRipple", Enum.PartType.Cylinder, spec.Color)
+	ripple.Size = Vector3.new(spec.RippleThickness, spec.RippleStartSize, spec.RippleStartSize)
+	ripple.CFrame = CFrame.new(pos)
+	ripple.Transparency = 0.1
+	tween(ripple, spec.RippleTime, {
+		Size = Vector3.new(spec.RippleThickness, spec.RippleEndSize, spec.RippleEndSize),
+		Transparency = 1,
+	})
+	Debris:AddItem(ripple, spec.Cleanup)
+
+	burst(pos, {
+		texture = FX.Textures.Spark,
+		color = ColorSequence.new(spec.Color),
+		count = spec.Sparks,
+		size = NumberSequence.new(spec.SparkSize, 0),
+		speed = spec.SparkSpeed,
+		lifetime = spec.SparkLifetime,
+		lightEmission = 1,
+		acceleration = Vector3.new(0, -40, 0),
+	}, spec.Cleanup)
+
+	SoundController.play("Reflect", SoundController.reflectPitch(count))
+end
+
+-- ============================================================
+-- 爆発・衝撃波
+-- ============================================================
+
+function EffectsController.explosion(position: Vector3, radius: number)
+	local spec = FX.Explosion
+
+	-- 膨張して消えるオレンジの火球
+	local fireball = newFxPart("Fireball", Enum.PartType.Ball, spec.FireballColor)
+	fireball.Size = Vector3.one * (radius * spec.FireballStartScale)
+	fireball.CFrame = CFrame.new(position)
+	fireball.Transparency = 0.05
+	tween(fireball, spec.FireballTime, { Size = Vector3.one * (radius * spec.FireballEndScale), Transparency = 1 })
+
+	-- 中心の白い閃光
+	local core = newFxPart("ExplosionCore", Enum.PartType.Ball, spec.CoreColor)
+	core.Size = Vector3.one * (radius * spec.FireballStartScale * 0.8)
+	core.CFrame = CFrame.new(position)
+	tween(core, spec.CoreTime, { Size = Vector3.one * (radius * spec.FireballStartScale * 1.6), Transparency = 1 })
+
+	-- 一瞬だけ周囲を明るく照らす光
+	local light = Instance.new("PointLight")
+	light.Color = spec.LightColor
+	light.Brightness = spec.LightBrightness
+	light.Range = math.min(60, radius * spec.LightRangeScale)
+	light.Shadows = false
+	light.Parent = fireball
+	tween(light, spec.LightTime, { Brightness = 0 })
+
+	-- 黒煙と火の粉
+	burst(position, {
+		texture = FX.Textures.Smoke,
+		color = ColorSequence.new(spec.SmokeColor),
+		count = spec.SmokeParticles,
+		size = sizeRange(spec.SmokeSize),
+		speed = rangeScaled(spec.SmokeSpeedScale, radius),
+		lifetime = spec.SmokeLifetime,
+		acceleration = Vector3.new(0, 6, 0),
+		drag = 2,
+		transparency = NumberSequence.new(0.1, 1),
+	}, spec.Cleanup)
+	burst(position, {
+		texture = FX.Textures.Fire,
+		color = ColorSequence.new(spec.EmberColor, Color3.fromRGB(255, 60, 20)),
+		count = spec.EmberParticles,
+		size = NumberSequence.new(spec.EmberSize, 0),
+		speed = rangeScaled(spec.EmberSpeedScale, radius),
+		lifetime = spec.EmberLifetime,
+		acceleration = Vector3.new(0, -30, 0),
+		lightEmission = 1,
+		drag = 1,
+	}, spec.Cleanup)
+
+	Debris:AddItem(fireball, spec.Cleanup)
+	Debris:AddItem(core, spec.Cleanup)
+	SoundController.play("Explosion")
+end
+
+function EffectsController.shockwave(position: Vector3, radius: number)
+	local spec = FX.Shockwave
+
+	-- ドーム：効果半径まで広がりながら消える
+	local dome = newFxPart("ShockwaveDome", Enum.PartType.Ball, spec.Color)
+	dome.Transparency = spec.StartTransparency
+	dome.Size = Vector3.one * (radius * spec.StartScale)
+	dome.CFrame = CFrame.new(position)
+	tween(dome, spec.Time, { Size = Vector3.one * (radius * spec.EndScale), Transparency = 1 })
+
+	-- 床を走る円盤（効果半径まで）
+	local ringY = Config.FloorTopY + spec.RingThickness / 2
+	local disc = newFxPart("ShockwaveDisc", Enum.PartType.Cylinder, spec.Color)
+	disc.Transparency = spec.RingStartTransparency
+	disc.Size = Vector3.new(spec.RingThickness, radius * spec.StartScale, radius * spec.StartScale)
+	disc.CFrame = CFrame.new(position.X, ringY, position.Z) * CFrame.Angles(0, 0, math.rad(90))
+	tween(disc, spec.RingTime, { Size = Vector3.new(spec.RingThickness, radius * 2, radius * 2), Transparency = 1 })
+
+	-- 2重の光の衝撃リング（高速で広がる）
+	local ringCenter = Vector3.new(position.X, Config.FloorTopY + 0.6, position.Z)
+	local endRadius = radius * spec.DoubleRingEndScale
+	expandingRing(ringCenter, 1, endRadius, spec.DoubleRingTime, spec.DoubleRingWidth, spec.DoubleRingColor, 0)
+	expandingRing(ringCenter, 1, endRadius * 0.8, spec.DoubleRingTime, spec.DoubleRingWidth * 0.7, spec.Color, spec.DoubleRingDelay)
+
+	-- 中心の閃光
+	local flash = newFxPart("ShockwaveFlash", Enum.PartType.Ball, spec.FlashColor)
+	flash.Size = Vector3.one * spec.FlashSize
+	flash.CFrame = CFrame.new(position)
+	tween(flash, spec.FlashTime, { Size = Vector3.one * (spec.FlashSize * 2), Transparency = 1 })
+
+	-- 中心から飛び散る粒子と、地面を這う砂煙
+	burst(position, {
+		texture = FX.Textures.Spark,
+		color = ColorSequence.new(spec.Color),
+		count = spec.Particles,
+		size = NumberSequence.new(spec.ParticleSize, 0),
+		speed = rangeScaled(spec.ParticleSpeedScale, radius),
+		lifetime = spec.ParticleLifetime,
+		lightEmission = 1,
+	}, spec.Cleanup)
+	burst(Vector3.new(position.X, Config.FloorTopY + 1, position.Z), {
+		texture = FX.Textures.Smoke,
+		color = ColorSequence.new(spec.DustColor),
+		count = spec.DustParticles,
+		size = sizeRange(spec.DustSize),
+		speed = rangeScaled(spec.DustSpeedScale, radius),
+		lifetime = spec.DustLifetime,
+		spread = Vector2.new(180, 8), -- ほぼ水平に広がる
+		drag = 3,
+		transparency = NumberSequence.new(0.3, 1),
+	}, spec.Cleanup + 1)
+
+	Debris:AddItem(dome, spec.Cleanup)
+	Debris:AddItem(disc, spec.Cleanup)
+	Debris:AddItem(flash, spec.Cleanup)
+
+	screenFlash()
+	SoundController.play("Shockwave")
+end
+
+-- ============================================================
+-- 破壊・導火線（サーバーが付ける属性を見る）
+-- ============================================================
+
+local function onDestroyed(part: BasePart)
+	local spec = FX.Break
+	local pos = part.Position
+	if hasTag(part, Config.Tags.DestructibleHighValue) then
+		local g = spec.Gold
+		burst(pos, {
+			texture = FX.Textures.Spark,
+			color = ColorSequence.new(g.Color, Color3.fromRGB(255, 255, 200)),
+			count = g.Particles,
+			size = NumberSequence.new(g.Size, 0),
+			speed = g.Speed,
+			lifetime = g.Lifetime,
+			spread = Vector2.new(35, 35), -- 上へ噴き上がる
+			acceleration = Vector3.new(0, -25, 0),
+			lightEmission = 1,
+		}, spec.Cleanup)
+		SoundController.play("TargetHit")
+	elseif hasTag(part, Config.Tags.DestructibleFragile) then
+		local g = spec.Glass
+		burst(pos, {
+			texture = FX.Textures.Spark,
+			color = ColorSequence.new(g.Color),
+			count = g.Particles,
+			size = NumberSequence.new(g.Size, 0),
+			speed = g.Speed,
+			lifetime = g.Lifetime,
+			acceleration = Vector3.new(0, -50, 0),
+			lightEmission = 0.8,
+		}, spec.Cleanup)
+		SoundController.play("GlassBreak")
+	elseif hasTag(part, Config.Tags.DestructibleNormal) then
+		local d = spec.Dust
+		burst(pos, {
+			texture = FX.Textures.Smoke,
+			color = ColorSequence.new(d.Color),
+			count = d.Particles,
+			size = sizeRange(d.Size),
+			speed = d.Speed,
+			lifetime = d.Lifetime,
+			drag = 2,
+			transparency = NumberSequence.new(0.2, 1),
+		}, spec.Cleanup)
+		SoundController.play("BuildingBreak")
+		landings[part] = { lastY = pos.Y, maxFall = 0, startedAt = os.clock() }
+	end
+	-- Explosive は爆発の演出で表現する
+end
+
+-- 床へ落ちて止まった Normal パーツに、着地の土煙を出す
+local function updateLandings(dt: number)
+	if dt <= 0 then
+		return
+	end
+	local spec = FX.Break
+	local now = os.clock()
+	for part, track in landings do
+		if not part.Parent or now - track.startedAt > spec.LandingTrackTime then
+			landings[part] = nil
+			continue
+		end
+		local y = part.Position.Y
+		local vy = (y - track.lastY) / dt
+		track.lastY = y
+		track.maxFall = math.max(track.maxFall, -vy)
+		if track.maxFall >= spec.LandingSpeed and -vy < spec.LandingSpeed * 0.25 and bottomOf(part) <= Config.FloorTopY + spec.LandingHeight then
+			local d = spec.Dust
+			burst(Vector3.new(part.Position.X, Config.FloorTopY + 0.5, part.Position.Z), {
+				texture = FX.Textures.Smoke,
+				color = ColorSequence.new(d.Color),
+				count = d.Particles,
+				size = sizeRange(d.Size),
+				speed = d.Speed,
+				lifetime = d.Lifetime,
+				spread = Vector2.new(180, 10),
+				drag = 2,
+				transparency = NumberSequence.new(0.2, 1),
+			}, spec.Cleanup)
+			landings[part] = nil
+		end
+	end
+end
+
+local function removeShell(part: BasePart)
+	local s = shells[part]
+	if not s then
+		return
+	end
+	shells[part] = nil
+	s.shell:Destroy()
+	if part.Parent then
+		part.LocalTransparencyModifier = 0
+	end
+end
+
+-- 導火線の予兆：元のパーツを隠し、同じ形の赤く光る複製を重ねて、点滅・振動・黒煙を出す
+local function onFuse(part: BasePart)
+	local untilTime = part:GetAttribute(ATTR.FuseUntil)
+	if typeof(untilTime) ~= "number" then
+		return
+	end
+	local existing = shells[part]
+	if existing then
+		existing.untilTime = untilTime
+		return
+	end
+	local spec = FX.Fuse
+	local shape = if part:IsA("Part") then part.Shape else Enum.PartType.Block
+	local shell = newFxPart("FuseShell", shape, spec.Color)
+	shell.Size = part.Size * spec.ShellScale
+	shell.CFrame = part.CFrame
+
+	local attachment = Instance.new("Attachment")
+	attachment.Parent = shell
+	local smoke = Instance.new("ParticleEmitter")
+	smoke.Texture = FX.Textures.Smoke
+	smoke.Rate = spec.SmokeRate
+	smoke.Color = ColorSequence.new(spec.SmokeColor)
+	smoke.Size = sizeRange(spec.SmokeSize)
+	smoke.Lifetime = spec.SmokeLifetime
+	smoke.Speed = spec.SmokeSpeed
+	smoke.SpreadAngle = Vector2.new(25, 25)
+	smoke.EmissionDirection = Enum.NormalId.Right -- 縦置きの円柱は X 軸が上を向く
+	smoke.Transparency = NumberSequence.new(0.2, 1)
+	smoke.Parent = attachment
+
+	part.LocalTransparencyModifier = 1
+	shells[part] = { shell = shell, untilTime = untilTime }
+end
+
+local function updateShells()
+	local serverNow = Workspace:GetServerTimeNow()
+	local spec = FX.Fuse
+	local blinkOn = math.floor(os.clock() * spec.BlinkSpeed * 2) % 2 == 0
+	for part, s in shells do
+		if not part.Parent or serverNow > s.untilTime + 0.5 then
+			removeShell(part)
+			continue
+		end
+		local a = spec.ShakeAmplitude
+		local offset = Vector3.new(random:NextNumber(-a, a), random:NextNumber(-a, a), random:NextNumber(-a, a))
+		s.shell.CFrame = part.CFrame + offset
+		s.shell.Transparency = if blinkOn then 0 else spec.BlinkTransparency
+	end
+end
+
+local function watchPart(inst: Instance)
+	if not inst:IsA("BasePart") or watched[inst] then
+		return
+	end
+	local part = inst
+	watched[part] = true
+	part:GetAttributeChangedSignal(ATTR.DestroyedBy):Connect(function()
+		onDestroyed(part)
+	end)
+	part:GetAttributeChangedSignal(ATTR.FuseUntil):Connect(function()
+		onFuse(part)
+	end)
+	if part:GetAttribute(ATTR.FuseUntil) ~= nil then
+		onFuse(part)
+	end
+end
+
+-- ============================================================
+-- 初期化
+-- ============================================================
+
+function EffectsController.init()
+	-- 画面全体のフラッシュ（UI より後ろ、3D 表示より手前）
+	local gui = Instance.new("ScreenGui")
+	gui.Name = "DSA_ScreenFlash"
+	gui.IgnoreGuiInset = true
+	gui.ResetOnSpawn = false
+	gui.DisplayOrder = -1
+	local frame = Instance.new("Frame")
+	frame.Name = "Flash"
+	frame.Size = UDim2.fromScale(1, 1)
+	frame.BorderSizePixel = 0
+	frame.BackgroundTransparency = 1
+	frame.Active = false
+	frame.Parent = gui
+	gui.Parent = Players.LocalPlayer:WaitForChild("PlayerGui")
+	flashFrame = frame
+
+	-- 街のパーツ（リセットで入れ替わる）を見張る
+	for _, tag in {
+		Config.Tags.DestructibleNormal,
+		Config.Tags.DestructibleFragile,
+		Config.Tags.DestructibleExplosive,
+		Config.Tags.DestructibleHighValue,
+	} do
+		CollectionService:GetInstanceAddedSignal(tag):Connect(watchPart)
+		for _, inst in CollectionService:GetTagged(tag) do
+			watchPart(inst)
+		end
+	end
+
+	RunService.RenderStepped:Connect(function(dt: number)
+		updateShells()
+		updateLandings(dt)
+	end)
+end
+
+return EffectsController

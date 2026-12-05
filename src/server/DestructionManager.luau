@@ -47,7 +47,7 @@ local lastComboSent = 0 -- 同じ倍率を連続して送らないため
 local explosionPoints: number? = nil
 
 -- プレイ中のポップアップ（アイコン＋数値）をクライアントへ送る。表示だけで、スコアには関与しない
-local function sendPopup(kind: "Combo" | "Explosion", position: Vector3, value: number)
+local function sendPopup(kind: "Combo" | "Explosion" | "Total", position: Vector3, value: number)
 	local remote = popupRemote
 	if not remote then
 		return
@@ -231,6 +231,8 @@ local function startFuse(part: BasePart, seconds: number)
 	local current = fuses[part]
 	if current == nil or at < current then
 		fuses[part] = at
+		-- クライアントの予兆演出（点滅・振動・黒煙）用。判定には使わない
+		part:SetAttribute(Config.Attributes.FuseUntil, Workspace:GetServerTimeNow() + seconds)
 	end
 end
 
@@ -291,6 +293,7 @@ function destroyPart(part: BasePart, cause: DestroyCause): boolean
 		return false
 	end
 	destroyed[part] = true
+	part:SetAttribute(Config.Attributes.DestroyedBy, cause) -- クライアントの材質別の破壊演出用
 
 	local neighbors: { BasePart } = {}
 	for _, weld in StageBuilder.getWelds(part) do
@@ -671,6 +674,23 @@ local function logDebris()
 	end
 end
 
+-- ショット中の合計スコアを、変わったときだけ ScoreSyncInterval ごとに送る（リアルタイムスコア表示用）
+local lastTotalSent = 0
+local lastTotalSentAt = 0
+local function syncTotal()
+	local tracker = scoreTracker
+	if not tracker then
+		return
+	end
+	local total = tracker:getBreakdown().total
+	local now = os.clock()
+	if total ~= lastTotalSent and now - lastTotalSentAt >= Config.ScoreSyncInterval then
+		lastTotalSent = total
+		lastTotalSentAt = now
+		sendPopup("Total", Vector3.zero, total)
+	end
+end
+
 function DestructionManager.init(remote: RemoteEvent, scorePopupRemote: RemoteEvent)
 	effectRemote = remote
 	popupRemote = scorePopupRemote
@@ -681,6 +701,7 @@ function DestructionManager.init(remote: RemoteEvent, scorePopupRemote: RemoteEv
 		trackDebrisPhysics(dt)
 		processDebrisLifetime()
 		logDebris()
+		syncTotal()
 	end)
 end
 
@@ -718,6 +739,8 @@ end
 -- 加点先の ScoreTracker を設定する（発射時に新しいもの、ショット終了時に nil）
 function DestructionManager.setScoreTracker(tracker: ScoreTracker.ScoreTracker?)
 	scoreTracker = tracker
+	lastTotalSent = 0 -- 新しいショットは 0 から送る
+	lastTotalSentAt = 0
 end
 
 -- 追跡情報をすべて破棄する（リセット前に呼ぶ。破片のインスタンスは街ごと Destroy される）

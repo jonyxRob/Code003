@@ -137,6 +137,13 @@ local Config = {
 
 	-- 通信
 	RemoteMinInterval = 0.1, -- 秒
+	ScoreSyncInterval = 0.1, -- ショット中の合計スコアをクライアントへ送る最短間隔（秒。変わったときだけ）
+
+	-- 演出のためにサーバーがパーツに付ける属性（クライアントはこれを見て演出する）
+	Attributes = {
+		DestroyedBy = "DestroyedBy", -- 破壊された原因（string）
+		FuseUntil = "FuseUntil", -- 導火線が尽きるサーバー時刻（Workspace:GetServerTimeNow 基準）
+	},
 
 	-- カメラ：①照準中（斜め見下ろし）→ ②弾追従（弾の斜め後ろ上空）→ ③街エリアに入ったらパノラマ（少し後ろ上空へ引く）
 	Camera = {
@@ -254,7 +261,7 @@ local Config = {
 		Popup = {
 			ComboIcon = "🔗",
 			ExplosionIcon = "💥",
-			ComboPosition = UDim2.new(0.5, 0, 0, 52), -- 残り弾の下
+			ComboPosition = UDim2.new(0.5, 0, 0, 126), -- リアルタイムスコアの下
 			ComboSize = UDim2.fromOffset(220, 56),
 			ComboColor = Color3.fromRGB(255, 210, 60),
 			ComboHoldTime = 1.0, -- 最後の更新からこの秒数で消える
@@ -287,6 +294,23 @@ local Config = {
 			Plus = Color3.fromRGB(110, 230, 120),
 			Minus = Color3.fromRGB(240, 110, 100),
 			Best = Color3.fromRGB(255, 210, 60),
+		},
+		-- ショット中（InFlight〜Settling）の特大リアルタイムスコア（残り弾の下）
+		LiveScore = {
+			Position = UDim2.new(0.5, 0, 0, 44),
+			Size = UDim2.fromOffset(420, 80),
+			TextSize = 64,
+			CountUpRate = 10, -- 表示値が目標値へ近づく速さ（1/秒。大きいほど速い）
+			BounceScale = 1.35, -- 加点時に「ボンッ」と弾む大きさ
+			BounceTime = 0.22,
+			-- コンボ倍率に応じた文字色（倍率が MinCombo 以上の最後の段を使う）。Glow は文字の縁の発光
+			Tiers = {
+				{ MinCombo = 1.0, Color = Color3.fromRGB(255, 255, 255), Glow = 0 },
+				{ MinCombo = 1.3, Color = Color3.fromRGB(255, 225, 60), Glow = 0 },
+				{ MinCombo = 1.7, Color = Color3.fromRGB(255, 150, 40), Glow = 1.5 },
+				{ MinCombo = 2.2, Color = Color3.fromRGB(255, 60, 50), Glow = 3 },
+			},
+			GlowColor = Color3.fromRGB(255, 80, 40),
 		},
 		-- 残り弾（画面上部の中央）
 		ShotsLeft = {
@@ -350,25 +374,81 @@ local Config = {
 		EndPlay = "EndPlay", -- クライアント→サーバー（引数なし。途中終了）
 		ShotResult = "ShotResult", -- サーバー→クライアント (Types.ShotResult)
 		PlayResult = "PlayResult", -- サーバー→クライアント (Types.PlayResult)
-		ScorePopup = "ScorePopup", -- サーバー→クライアント (kind: "Combo"|"Explosion", position: Vector3, value: number)
+		ScorePopup = "ScorePopup", -- サーバー→クライアント (kind: "Combo"|"Explosion"|"Total", position: Vector3, value: number)
 	},
 
 	-- 演出（クライアント）
 	Effects = {
+		-- 粒子のテクスチャ（Roblox 標準。Fire・Smoke・Sparkles と同じもの）
+		Textures = {
+			Spark = "rbxasset://textures/particles/sparkles_main.dds",
+			Smoke = "rbxasset://textures/particles/smoke_main.dds",
+			Fire = "rbxasset://textures/particles/fire_main.dds",
+		},
+		-- 弾：光の尾（Trail）・火花・周囲を照らす光
+		Bullet = {
+			TrailColorStart = Color3.fromRGB(255, 255, 255),
+			TrailColorEnd = Color3.fromRGB(80, 200, 255),
+			TrailLifetime = 0.3, -- 秒
+			TrailWidth = 6, -- stud（弾の直径 7.5 より少し細い）
+			SparkRate = 60, -- 個/秒
+			SparkColor = Color3.fromRGB(150, 230, 255),
+			SparkSize = 0.8,
+			SparkLifetime = NumberRange.new(0.2, 0.4),
+			SparkSpeed = NumberRange.new(6, 14),
+			LightColor = Color3.fromRGB(120, 210, 255),
+			LightRange = 18,
+			LightBrightness = 3,
+		},
+		-- 壁反射：光の波紋（壁に沿って広がる円盤）＋火花
+		WallHit = {
+			Color = Color3.fromRGB(150, 230, 255),
+			RippleStartSize = 3,
+			RippleEndSize = 16,
+			RippleTime = 0.35,
+			RippleThickness = 0.3,
+			Sparks = 30,
+			SparkSpeed = NumberRange.new(15, 35),
+			SparkLifetime = NumberRange.new(0.2, 0.45),
+			SparkSize = 1.0,
+			Cleanup = 1.0,
+		},
+		-- 導火線の予兆：赤く高速点滅しながら黒煙を噴き、小刻みに震える（見た目だけの複製を重ねて表示する）
+		Fuse = {
+			Color = Color3.fromRGB(255, 40, 30),
+			BlinkSpeed = 14, -- 点滅の速さ（回/秒）
+			BlinkTransparency = 0.6, -- 消灯側の透明度
+			ShakeAmplitude = 0.25, -- stud
+			ShellScale = 1.06, -- 元のパーツより少し大きく描く
+			SmokeRate = 30,
+			SmokeColor = Color3.fromRGB(30, 30, 30),
+			SmokeSize = NumberRange.new(2, 5),
+			SmokeLifetime = NumberRange.new(0.8, 1.4),
+			SmokeSpeed = NumberRange.new(4, 8),
+		},
+		-- 大爆発：膨張して消える火球・黒煙・火の粉・一瞬の光
 		Explosion = {
-			Particles = 40,
-			Lifetime = NumberRange.new(0.5, 1.0),
-			SpeedScale = NumberRange.new(0.6, 1.4), -- 爆発半径に掛ける（stud/s）
-			SizeStart = 3,
-			SizeEnd = 8,
-			ColorStart = Color3.fromRGB(255, 180, 60),
-			ColorEnd = Color3.fromRGB(80, 80, 80),
-			LightEmission = 0.7,
-			FlashColor = Color3.fromRGB(255, 160, 40),
-			FlashStartScale = 0.3, -- 爆発半径に対する閃光の初期直径の比
-			FlashEndScale = 1.5,
-			FlashTime = 0.3, -- 秒
-			Cleanup = 2, -- 演出用パーツを消すまでの秒数
+			FireballColor = Color3.fromRGB(255, 140, 30),
+			FireballStartScale = 0.3, -- 爆発半径に対する火球の初期直径の比
+			FireballEndScale = 1.6,
+			FireballTime = 0.45, -- 秒
+			CoreColor = Color3.fromRGB(255, 240, 180),
+			CoreTime = 0.18,
+			SmokeParticles = 40,
+			SmokeColor = Color3.fromRGB(40, 38, 36),
+			SmokeSize = NumberRange.new(6, 14),
+			SmokeLifetime = NumberRange.new(1.5, 2.5),
+			SmokeSpeedScale = NumberRange.new(0.3, 0.8), -- 爆発半径に掛ける（stud/s）
+			EmberParticles = 80,
+			EmberColor = Color3.fromRGB(255, 170, 60),
+			EmberSize = 0.8,
+			EmberLifetime = NumberRange.new(0.6, 1.4),
+			EmberSpeedScale = NumberRange.new(1.0, 2.2),
+			LightColor = Color3.fromRGB(255, 170, 80),
+			LightBrightness = 12,
+			LightRangeScale = 2.5, -- 爆発半径に掛ける
+			LightTime = 0.4,
+			Cleanup = 3, -- 演出用パーツを消すまでの秒数
 		},
 		Shockwave = {
 			Color = Color3.fromRGB(120, 220, 255),
@@ -390,8 +470,54 @@ local Config = {
 			ParticleLifetime = NumberRange.new(0.3, 0.6),
 			ParticleSpeedScale = NumberRange.new(1.5, 2.5), -- 効果半径に掛ける（stud/s）
 			ParticleSize = 1.5,
+			-- 2重の光の衝撃リング（ドームより速く広がる）
+			DoubleRingColor = Color3.fromRGB(230, 250, 255),
+			DoubleRingEndScale = 1.3, -- 効果半径に対するリングの最終半径の比
+			DoubleRingTime = 0.3,
+			DoubleRingDelay = 0.08, -- 2つ目のリングの遅れ（秒）
+			DoubleRingWidth = 1.2,
+			-- 地面を這う砂煙
+			DustParticles = 60,
+			DustColor = Color3.fromRGB(200, 185, 160),
+			DustSize = NumberRange.new(3, 7),
+			DustLifetime = NumberRange.new(0.6, 1.2),
+			DustSpeedScale = NumberRange.new(1.2, 2.0), -- 効果半径に掛ける（stud/s）
 			Cleanup = 1.5,
 		},
+		-- 画面全体の極薄フラッシュ（白 → オレンジへ変わりながら消える）
+		ScreenFlash = {
+			StartColor = Color3.fromRGB(255, 255, 255),
+			EndColor = Color3.fromRGB(255, 150, 50),
+			StartTransparency = 0.55,
+			Time = 0.3,
+		},
+		-- 材質別の破壊演出
+		Break = {
+			Glass = { Color = Color3.fromRGB(200, 240, 255), Particles = 40, Size = 0.6, Speed = NumberRange.new(12, 28), Lifetime = NumberRange.new(0.4, 0.9) },
+			Dust = { Color = Color3.fromRGB(225, 220, 210), Particles = 18, Size = NumberRange.new(3, 7), Speed = NumberRange.new(3, 8), Lifetime = NumberRange.new(0.8, 1.6) },
+			Gold = { Color = Color3.fromRGB(255, 215, 60), Particles = 90, Size = 1.4, Speed = NumberRange.new(15, 35), Lifetime = NumberRange.new(0.8, 1.6) },
+			LandingSpeed = 12, -- この速さ（stud/s）以上で落ちてきて止まったら、着地の土煙を出す
+			LandingHeight = 3, -- 下面が床からこの高さ以内のとき着地とみなす
+			LandingTrackTime = 5, -- 破壊から何秒まで着地を見張るか
+			Cleanup = 2,
+		},
+	},
+
+	-- 効果音（クライアント）。Id は仮の Roblox 標準音（rbxasset）。後から rbxassetid:// に差し替えられる。
+	-- 読み込みに失敗した音は、起動時に Output へ警告を出す（再生されないだけで、ゲームは止まらない）
+	Sounds = {
+		PoolSize = 4, -- 種類ごとに同時に鳴らせる数（超えたら一番古いものを鳴らし直す）
+		Launch = { Id = "rbxasset://sounds/Rocket shot.wav", Volume = 0.7, PlaybackSpeed = 1.0, MinInterval = 0.05 },
+		Reflect = { Id = "rbxasset://sounds/electronicpingshort.wav", Volume = 0.8, PlaybackSpeed = 1.0, MinInterval = 0.03 },
+		Shockwave = { Id = "rbxasset://sounds/collide.wav", Volume = 1.0, PlaybackSpeed = 0.55, MinInterval = 0.1 },
+		GlassBreak = { Id = "rbxasset://sounds/glassbreak.wav", Volume = 0.7, PlaybackSpeed = 1.0, MinInterval = 0.06 },
+		BuildingBreak = { Id = "rbxasset://sounds/collide.wav", Volume = 0.5, PlaybackSpeed = 0.8, MinInterval = 0.08 },
+		Explosion = { Id = "rbxasset://sounds/collide.wav", Volume = 1.0, PlaybackSpeed = 0.75, MinInterval = 0.05 },
+		TargetHit = { Id = "rbxasset://sounds/electronicpingshort.wav", Volume = 1.0, PlaybackSpeed = 1.6, MinInterval = 0.1 },
+		ScoreTick = { Id = "rbxasset://sounds/clickfast.wav", Volume = 0.35, PlaybackSpeed = 1.2, MinInterval = 0.06 },
+		HighScore = { Id = "rbxasset://sounds/victory.wav", Volume = 0.8, PlaybackSpeed = 1.0, MinInterval = 0.5 },
+		ReflectPitchStep = 0.15, -- 反射のたびに上げるピッチ（1.0 → 1.15 → 1.3 → 1.45）
+		ReflectPitchMax = 2.0,
 	},
 }
 

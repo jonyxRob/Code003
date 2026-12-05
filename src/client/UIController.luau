@@ -6,6 +6,7 @@
 -- ・ショットごとの内訳（4種類＋合計＋自己ベストとの差）
 -- ・プレイ終了後のベストショット結果と即リトライ
 -- ・（ブラッシュアップ v2）衝撃波が使える間のボタンの拡大縮小・明滅、コンボ（🔗 ×1.5）と爆発の点数（💥 +3,000）のポップアップ
+-- ・（演出ブラッシュアップ）ショット中の特大リアルタイムスコア（高速カウントアップ・弾む・コンボで色が変わる）
 -- 表示する値はサーバーから届いたものだけ（スコアの計算はしない）。ラベル・色・配置は Config.UI に集約
 
 local Debris = game:GetService("Debris")
@@ -18,6 +19,8 @@ local Workspace = game:GetService("Workspace")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config"))
 local Types = require(Shared:WaitForChild("Types"))
+
+local SoundController = require(script.Parent.SoundController)
 
 export type Callbacks = {
 	onFire: () -> (),
@@ -42,7 +45,15 @@ local mainButtonScale: UIScale? = nil
 local comboLabel: TextLabel? = nil
 local comboScale: UIScale? = nil
 local comboShownAt = 0
+local comboMultiplier = 1 -- 表示中のコンボ倍率（コンボ表示が消えたら 1）
 local popupFolder: Folder? = nil
+
+-- リアルタイムスコア（ショット中だけ）
+local liveLabel: TextLabel? = nil
+local liveScale: UIScale? = nil
+local liveStroke: UIStroke? = nil
+local liveTarget = 0 -- サーバーから届いた合計
+local liveShown = 0 -- 表示中の値（目標へ高速でカウントアップする）
 
 local currentState: Types.SessionState = "Idle"
 local shockwaveUsed = false
@@ -194,7 +205,7 @@ local function refresh()
 end
 
 -- 毎フレーム：衝撃波が使える間はボタンを拡大縮小・明滅させる。コンボ表示は一定時間更新がなければ消す
-local function onRenderStep()
+local function onRenderStep(dt: number)
 	local button = mainButton
 	local scale = mainButtonScale
 	if button and scale then
@@ -211,6 +222,32 @@ local function onRenderStep()
 	local combo = comboLabel
 	if combo and combo.Visible and os.clock() - comboShownAt > UI.Popup.ComboHoldTime then
 		combo.Visible = false
+		comboMultiplier = 1
+	end
+
+	-- リアルタイムスコア：表示値を目標へ高速でカウントアップし、コンボ倍率で色を変える
+	local live = liveLabel
+	local stroke = liveStroke
+	if live and stroke then
+		live.Visible = currentState == "InFlight" or currentState == "Settling"
+		if liveShown < liveTarget then
+			local diff = liveTarget - liveShown
+			local step = math.max(1, math.ceil(diff * (1 - math.exp(-UI.LiveScore.CountUpRate * dt))))
+			liveShown = math.min(liveTarget, liveShown + step)
+			SoundController.play("ScoreTick")
+		elseif liveShown > liveTarget then
+			liveShown = liveTarget
+		end
+		live.Text = formatNumber(liveShown)
+		local tier = UI.LiveScore.Tiers[1]
+		for _, t in UI.LiveScore.Tiers do
+			if comboMultiplier >= t.MinCombo - 1e-6 then
+				tier = t
+			end
+		end
+		live.TextColor3 = tier.Color
+		stroke.Thickness = tier.Glow
+		stroke.Enabled = tier.Glow > 0
 	end
 end
 
@@ -235,7 +272,21 @@ function UIController.showCombo(multiplier: number)
 	label.Text = `{UI.Popup.ComboIcon} ×{string.format("%.1f", multiplier)}`
 	label.Visible = true
 	comboShownAt = os.clock()
+	comboMultiplier = multiplier
 	bounce(scale)
+end
+
+-- ショット中の合計スコア（サーバーが計算した値）。増えたら「ボンッ」と弾ませ、表示値をカウントアップさせる
+function UIController.setLiveTotal(total: number)
+	if total > liveTarget then
+		local scale = liveScale
+		if scale then
+			local spec = UI.LiveScore
+			scale.Scale = spec.BounceScale
+			TweenService:Create(scale, TweenInfo.new(spec.BounceTime, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
+		end
+	end
+	liveTarget = total
 end
 
 -- 爆発の点数ポップアップ（爆発地点）：💥 +3,000。弾んで出て、上へ浮かびながら消える
@@ -347,7 +398,34 @@ function UIController.init(callbacks: Callbacks): ScreenGui
 	label.Visible = false
 	shotsLabel = label
 
-	-- コンボ表示（残り弾の下。アイコン＋倍率だけ）
+	-- 特大リアルタイムスコア（ショット中だけ。等幅・3桁区切り）
+	local liveSpec = UI.LiveScore
+	local live = Instance.new("TextLabel")
+	live.Name = "LiveScore"
+	live.BackgroundTransparency = 1
+	live.Size = liveSpec.Size
+	live.Position = liveSpec.Position
+	live.AnchorPoint = Vector2.new(0.5, 0)
+	live.Text = "0"
+	live.TextScaled = false
+	live.TextSize = liveSpec.TextSize
+	live.FontFace = Font.new("rbxasset://fonts/families/RobotoMono.json", Enum.FontWeight.Bold)
+	live.TextColor3 = liveSpec.Tiers[1].Color
+	live.TextStrokeTransparency = 0.4
+	live.Visible = false
+	local ls = Instance.new("UIScale")
+	ls.Parent = live
+	local stroke = Instance.new("UIStroke")
+	stroke.Color = liveSpec.GlowColor
+	stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual
+	stroke.Enabled = false
+	stroke.Parent = live
+	live.Parent = gui
+	liveLabel = live
+	liveScale = ls
+	liveStroke = stroke
+
+	-- コンボ表示（リアルタイムスコアの下。アイコン＋倍率だけ）
 	local popupSpec = UI.Popup
 	local combo = newLabel("ComboPopup", "", popupSpec.ComboColor, gui)
 	combo.Size = popupSpec.ComboSize
@@ -385,6 +463,9 @@ function UIController.setState(state: Types.SessionState)
 	if state == "InFlight" and previous ~= "InFlight" then
 		shotsFired += 1
 		shockwaveUsed = false -- 新しいショット
+		liveTarget = 0 -- リアルタイムスコアは 0 から
+		liveShown = 0
+		comboMultiplier = 1
 	end
 	currentState = state
 	refresh()

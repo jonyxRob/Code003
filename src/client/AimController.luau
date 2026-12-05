@@ -23,6 +23,8 @@ export type Options = {
 	fireRemote: RemoteEvent,
 	shockwaveRemote: RemoteEvent,
 	onShockwaveSent: () -> (), -- 衝撃波を送ったとき（UI のボタンを使用済みにする）
+	onBulletShown: (ball: BasePart) -> (), -- 表示用の弾を作ったとき（光の尾などの演出・発射音）
+	onReflect: (center: Vector3, count: number) -> (), -- 表示中の弾が壁で反射したとき（count は何回目か）
 }
 
 type VisualPart = {
@@ -39,6 +41,8 @@ local firePendingUntil = 0
 local fireRemote: RemoteEvent? = nil
 local shockwaveRemote: RemoteEvent? = nil
 local onShockwaveSent: (() -> ())? = nil
+local onBulletShown: ((ball: BasePart) -> ())? = nil
+local onReflect: ((center: Vector3, count: number) -> ())? = nil
 local shockwaveSent = false -- このショットで衝撃波を送ったか（クライアント側の1回制限。最終判定はサーバー）
 local inFlightSince = 0 -- InFlight になった時刻（os.clock）
 
@@ -399,6 +403,10 @@ local function onServerBulletAdded(inst: Instance)
 		age = 0,
 		sourceGoneAt = nil,
 	})
+	local shown = onBulletShown
+	if shown then
+		shown(ball)
+	end
 end
 
 local function updateShownBullets(dt: number)
@@ -417,6 +425,11 @@ local function updateShownBullets(dt: number)
 		sb.pos = result.position
 		sb.vel = result.velocity
 		sb.reflections += result.reflections
+		local reflected = onReflect
+		local contact = result.contact
+		if reflected and result.reflections > 0 and contact and sb.reflections <= Config.MaxReflections then
+			reflected(contact, sb.reflections)
+		end
 		if result.endedBy ~= nil or sb.reflections > Config.MaxReflections then
 			finished = true
 		end
@@ -706,6 +719,8 @@ function AimController.init(options: Options)
 	fireRemote = options.fireRemote
 	shockwaveRemote = options.shockwaveRemote
 	onShockwaveSent = options.onShockwaveSent
+	onBulletShown = options.onBulletShown
+	onReflect = options.onReflect
 	createVisuals()
 	if UserInputService.TouchEnabled then
 		createSlider(options.gui)

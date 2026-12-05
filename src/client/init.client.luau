@@ -1,9 +1,8 @@
 --!strict
--- クライアント起動と連携（段階5＋ブラッシュアップ v2）
+-- クライアント起動と連携（段階5＋ブラッシュアップ v2＋演出ブラッシュアップ）
+-- 演出（パーティクル・ライト・サウンド・カメラ）はすべてクライアントで完結させる
 
-local Debris = game:GetService("Debris")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 
@@ -13,6 +12,8 @@ local Types = require(Shared:WaitForChild("Types"))
 
 local AimController = require(script.AimController)
 local CameraController = require(script.CameraController)
+local EffectsController = require(script.EffectsController)
+local SoundController = require(script.SoundController)
 local UIController = require(script.UIController)
 
 local remoteFolder = ReplicatedStorage:WaitForChild("Remotes")
@@ -28,6 +29,9 @@ local scorePopupRemote = remoteFolder:WaitForChild(Config.RemoteNames.ScorePopup
 
 -- アリーナ（反射壁）が届いてから照準を始める
 Workspace:WaitForChild("Arena")
+
+SoundController.init()
+EffectsController.init()
 
 local function toSessionState(value: unknown): Types.SessionState?
 	if value == "Idle" then
@@ -78,139 +82,21 @@ local function onPlayResult(result: any)
 	end
 end
 
--- 爆発の演出（見た目のみ。判定はサーバー）：閃光の球が広がって消え、火花が飛ぶ
-local function playExplosion(position: Vector3, radius: number)
-	local spec = Config.Effects.Explosion
-	local camera = Workspace.CurrentCamera
-	if not camera then
-		return
-	end
-
-	local flash = Instance.new("Part")
-	flash.Name = "ExplosionFlash"
-	flash.Shape = Enum.PartType.Ball
-	flash.Anchored = true
-	flash.CanCollide = false
-	flash.CanQuery = false
-	flash.CanTouch = false
-	flash.CastShadow = false
-	flash.Material = Enum.Material.Neon
-	flash.Color = spec.FlashColor
-	flash.Size = Vector3.one * (radius * spec.FlashStartScale)
-	flash.CFrame = CFrame.new(position)
-	flash.Parent = camera
-
-	local attachment = Instance.new("Attachment")
-	attachment.Parent = flash
-	local emitter = Instance.new("ParticleEmitter")
-	emitter.Enabled = false
-	emitter.Lifetime = spec.Lifetime
-	emitter.Speed = NumberRange.new(radius * spec.SpeedScale.Min, radius * spec.SpeedScale.Max)
-	emitter.SpreadAngle = Vector2.new(180, 180)
-	emitter.Size = NumberSequence.new(spec.SizeStart, spec.SizeEnd)
-	emitter.Transparency = NumberSequence.new(0, 1)
-	emitter.Color = ColorSequence.new(spec.ColorStart, spec.ColorEnd)
-	emitter.LightEmission = spec.LightEmission
-	emitter.Parent = attachment
-	emitter:Emit(spec.Particles)
-
-	TweenService:Create(flash, TweenInfo.new(spec.FlashTime), {
-		Size = Vector3.one * (radius * spec.FlashEndScale),
-		Transparency = 1,
-	}):Play()
-	Debris:AddItem(flash, spec.Cleanup)
-end
-
-local function newEffectPart(name: string, shape: Enum.PartType, color: Color3, parent: Instance): Part
-	local part = Instance.new("Part")
-	part.Name = name
-	part.Shape = shape
-	part.Anchored = true
-	part.CanCollide = false
-	part.CanQuery = false
-	part.CanTouch = false
-	part.CastShadow = false
-	part.Material = Enum.Material.Neon
-	part.Color = color
-	part.Parent = parent
-	return part
-end
-
--- 衝撃波の演出（見た目のみ）：光るドーム＋床を走るリング＋中心の閃光＋粒子
-local function playShockwave(position: Vector3, radius: number)
-	local spec = Config.Effects.Shockwave
-	local camera = Workspace.CurrentCamera
-	if not camera then
-		return
-	end
-	local easeOut = function(t: number): TweenInfo
-		return TweenInfo.new(t, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-	end
-
-	-- ドーム：効果半径まで広がりながら消える
-	local dome = newEffectPart("ShockwaveDome", Enum.PartType.Ball, spec.Color, camera)
-	dome.Transparency = spec.StartTransparency
-	dome.Size = Vector3.one * (radius * spec.StartScale)
-	dome.CFrame = CFrame.new(position)
-	TweenService:Create(dome, easeOut(spec.Time), {
-		Size = Vector3.one * (radius * spec.EndScale),
-		Transparency = 1,
-	}):Play()
-
-	-- 床を走るリング：上から見て範囲がはっきり分かるよう、床の少し上を効果半径まで広がる
-	local ringY = Config.FloorTopY + spec.RingThickness / 2
-	local ring = newEffectPart("ShockwaveRing", Enum.PartType.Cylinder, spec.Color, camera)
-	ring.Transparency = spec.RingStartTransparency
-	ring.Size = Vector3.new(spec.RingThickness, radius * spec.StartScale, radius * spec.StartScale)
-	ring.CFrame = CFrame.new(position.X, ringY, position.Z) * CFrame.Angles(0, 0, math.rad(90)) -- 軸を縦にして平たい円盤にする
-	TweenService:Create(ring, easeOut(spec.RingTime), {
-		Size = Vector3.new(spec.RingThickness, radius * 2, radius * 2),
-		Transparency = 1,
-	}):Play()
-
-	-- 中心の閃光
-	local flash = newEffectPart("ShockwaveFlash", Enum.PartType.Ball, spec.FlashColor, camera)
-	flash.Size = Vector3.one * spec.FlashSize
-	flash.CFrame = CFrame.new(position)
-	TweenService:Create(flash, easeOut(spec.FlashTime), {
-		Size = Vector3.one * (spec.FlashSize * 2),
-		Transparency = 1,
-	}):Play()
-
-	-- 粒子：中心から全方向に飛び散る
-	local attachment = Instance.new("Attachment")
-	attachment.Parent = flash
-	local emitter = Instance.new("ParticleEmitter")
-	emitter.Enabled = false
-	emitter.Lifetime = spec.ParticleLifetime
-	emitter.Speed = NumberRange.new(radius * spec.ParticleSpeedScale.Min, radius * spec.ParticleSpeedScale.Max)
-	emitter.SpreadAngle = Vector2.new(180, 180)
-	emitter.Size = NumberSequence.new(spec.ParticleSize, 0)
-	emitter.Transparency = NumberSequence.new(0, 1)
-	emitter.Color = ColorSequence.new(spec.Color)
-	emitter.LightEmission = 1
-	emitter.Parent = attachment
-	emitter:Emit(spec.Particles)
-
-	Debris:AddItem(dome, spec.Cleanup)
-	Debris:AddItem(ring, spec.Cleanup)
-	Debris:AddItem(flash, spec.Cleanup)
-end
-
+-- 演出（見た目のみ。判定はサーバー）。爆発・衝撃波はカメラの衝撃演出（揺れ＋ズームイン）も一緒に
 effectRemote.OnClientEvent:Connect(function(kind: unknown, position: unknown, radius: unknown)
 	if typeof(position) ~= "Vector3" or typeof(radius) ~= "number" then
 		return
 	end
 	if kind == "Explosion" then
-		playExplosion(position, radius)
+		EffectsController.explosion(position, radius)
 		CameraController.impact("Explosion")
 	elseif kind == "Shockwave" then
-		playShockwave(position, radius)
+		EffectsController.shockwave(position, radius)
 		CameraController.impact("Shockwave")
 	end
 end)
 
--- プレイ中のポップアップ（アイコン＋数値のみ）。値はサーバーが計算したもので、表示するだけ
+-- プレイ中のポップアップ・リアルタイムスコア（アイコン＋数値のみ）。値はサーバーが計算したもので、表示するだけ
 scorePopupRemote.OnClientEvent:Connect(function(kind: unknown, position: unknown, value: unknown)
 	if typeof(position) ~= "Vector3" or typeof(value) ~= "number" then
 		return
@@ -219,6 +105,8 @@ scorePopupRemote.OnClientEvent:Connect(function(kind: unknown, position: unknown
 		UIController.showCombo(value)
 	elseif kind == "Explosion" then
 		UIController.showPointsPopup(position, value)
+	elseif kind == "Total" then
+		UIController.setLiveTotal(value)
 	end
 end)
 
@@ -248,6 +136,13 @@ AimController.init({
 	onShockwaveSent = function()
 		UIController.markShockwaveUsed()
 	end,
+	onBulletShown = function(ball: BasePart)
+		EffectsController.decorateBullet(ball)
+		SoundController.play("Launch")
+	end,
+	onReflect = function(center: Vector3, count: number)
+		EffectsController.wallHit(center, count)
+	end,
 })
 
 stateRemote.OnClientEvent:Connect(function(value: unknown)
@@ -265,6 +160,10 @@ shotResultRemote.OnClientEvent:Connect(function(result: any)
 	onShotResult(result)
 	if typeof(result) == "table" and typeof(result.breakdown) == "table" then
 		UIController.showShotResult(result)
+		-- 自己ベストを更新したとき（2発目以降で、それまでのベストを超えた）だけファンファーレ
+		if result.isBest == true and typeof(result.shotIndex) == "number" and result.shotIndex >= 2 then
+			SoundController.play("HighScore")
+		end
 	end
 end)
 playResultRemote.OnClientEvent:Connect(function(result: any)
