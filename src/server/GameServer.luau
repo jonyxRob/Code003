@@ -20,6 +20,7 @@ local DestructionManager = require(script.Parent.DestructionManager)
 local ScoreTracker = require(script.Parent.ScoreTracker)
 local DataManager = require(script.Parent.DataManager)
 local RankingService = require(script.Parent.RankingService)
+local ScoreBoard = require(script.Parent.ScoreBoard)
 
 type SessionState = Types.SessionState
 type Remotes = Types.Remotes
@@ -194,6 +195,7 @@ local function finishPlay(player: Player, session: PlayerSession, endedEarly: bo
 	end
 	local coins = math.floor(session.bestTotal / Config.Data.ScorePerCoin)
 	DataManager.addCoins(player, coins)
+	DataManager.addStats(player, stageId, { Plays = 1 }) -- 集計用：最後まで終えたプレイの数
 	local profile = DataManager.get(player)
 
 	local result: Types.PlayResult = {
@@ -291,6 +293,18 @@ local function endShot(player: Player, session: PlayerSession, reason: string)
 		shotsLeft = Config.MaxShots - session.shotsFired,
 	}
 	table.insert(session.shotResults, shotResult)
+	-- 集計用の累計：撃った回数とスコアの合計・内訳
+	local spa = arenas[player]
+	if spa then
+		DataManager.addStats(player, spa.ctx.stageId, {
+			Shots = 1,
+			TotalScore = breakdown.total,
+			Destruction = breakdown.destruction,
+			Chain = breakdown.chain,
+			Physics = breakdown.physics,
+			Target = breakdown.target,
+		})
+	end
 	print(`[GameServer] shot #{shotResult.shotIndex} result: {formatBreakdown(breakdown)} best={session.bestTotal}`)
 
 	setState(player, session, "ShotResult")
@@ -433,6 +447,7 @@ local function onShockwave(player: Player)
 	print(`[GameServer] Shockwave accepted from {player.Name} at {string.format("%.2f", elapsed)}s`)
 	local pa = arenas[player]
 	if pa then
+		DataManager.addStats(player, pa.ctx.stageId, { Shockwaves = 1 }) -- 集計用
 		pa.dm.shockwave(center)
 	end
 end
@@ -606,6 +621,7 @@ local function addArena(player: Player, stageId: string): boolean
 		-- Phase 9：図鑑の収集物を集めたら登録する（ショット終了時にプロフィールをまとめて送る）
 		onCollect = function(hitbox: BasePart): boolean
 			local catalogId = hitbox:GetAttribute("CatalogId")
+			DataManager.addStats(player, ctx.stageId, { Collected = 1 }) -- 集計用：拾った回数（登録済みでも数える）
 			if typeof(catalogId) == "string" and DataManager.collect(player, catalogId) then
 				print(`[GameServer] {player.Name} catalog +{catalogId}`)
 				local pa = arenas[player]
@@ -689,6 +705,7 @@ function GameServer.init(r: Remotes)
 
 	RunService.Heartbeat:Connect(updateShots)
 	DataManager.init()
+	ScoreBoard.init()
 
 	-- 参加：プロフィールの読み込み（待つ）→ 前回のステージで専用アリーナ → セッション → プロフィールを送る
 	local function onPlayerAdded(player: Player)
@@ -697,6 +714,11 @@ function GameServer.init(r: Remotes)
 			DataManager.release(player) -- 読み込み中に抜けた
 			return
 		end
+		-- スコア表：保存してある自己ベストを、このサーバーの記録に入れる
+		for id, best in profile.BestScores do
+			RankingService.noteBest(player, id, best)
+		end
+		ScoreBoard.refreshSoon()
 		local stageId = profile.SelectedStage
 		if not StageBuilder.isStage(stageId) or not DataManager.isUnlocked(player, stageId) then
 			stageId = Config.DefaultStage

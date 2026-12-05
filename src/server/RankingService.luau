@@ -25,6 +25,7 @@ local R = Config.Ranking
 local RankingService = {}
 
 local caches: { [string]: StageCache } = {}
+RankingService.onChanged = nil :: ((stageId: string) -> ())? -- 自己ベストが更新されたら呼ぶ（ScoreBoard が設定する）
 local warned = false
 
 local function warnOnce(message: string)
@@ -135,9 +136,54 @@ local function refresh(stageId: string)
 	cache.fetching = false
 end
 
+-- このサーバーで分かっている自己ベスト（ステージ ID → UserId → スコア）。
+-- 順位表の読み直し（CacheTime ごと）を待たずにスコア表へ出すためと、DataStore が使えないとき（Studio）の代わり
+local knownBests: { [string]: { [number]: number } } = {}
+
+-- 参加時（保存してある自己ベスト）と更新時に呼ぶ
+function RankingService.noteBest(player: Player, stageId: string, best: number)
+	if best <= 0 then
+		return
+	end
+	local t = knownBests[stageId]
+	if not t then
+		t = {}
+		knownBests[stageId] = t
+	end
+	t[player.UserId] = math.max(t[player.UserId] or 0, math.floor(best))
+end
+
+-- スコア表：上位 count 人のスコア（降順。ユーザー名は出さない）。順位表（DataStore）とこのサーバーの記録を合わせる（待つ）
+function RankingService.getTop(stageId: string, count: number): { { score: number } }
+	refresh(stageId)
+	local merged: { [number]: number } = {}
+	for _, entry in getCache(stageId).top do
+		merged[entry.userId] = math.max(merged[entry.userId] or 0, entry.score)
+	end
+	for userId, score in knownBests[stageId] or {} do
+		merged[userId] = math.max(merged[userId] or 0, score)
+	end
+	local list: { { userId: number, score: number } } = {}
+	for userId, score in merged do
+		table.insert(list, { userId = userId, score = score })
+	end
+	table.sort(list, function(a, b)
+		if a.score ~= b.score then
+			return a.score > b.score
+		end
+		return a.userId < b.userId
+	end)
+	local top: { { score: number } } = {}
+	for i = 1, math.min(count, #list) do
+		table.insert(top, { score = list[i].score })
+	end
+	return top
+end
+
 -- 自己ベストを更新したときに呼ぶ（待たない）。順位表を書き換え、ヒストグラムの帯を移す
 function RankingService.submit(player: Player, stageId: string, newBest: number, oldBest: number)
 	local userId = player.UserId
+	RankingService.noteBest(player, stageId, newBest)
 	task.spawn(function()
 		local ordered = orderedStore(stageId)
 		if ordered then
@@ -171,6 +217,10 @@ function RankingService.submit(player: Player, stageId: string, newBest: number,
 		end
 		-- 自分の新しい順位がすぐ見えるよう、次の問い合わせで読み直す
 		getCache(stageId).fetchedAt = 0
+		local cb = RankingService.onChanged
+		if cb then
+			cb(stageId) -- スコア表を書き直す
+		end
 		print(`[Ranking] {player.Name} {stageId}: {oldBest} -> {newBest}`)
 	end)
 end

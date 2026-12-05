@@ -17,6 +17,7 @@ local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config"))
+local FieldProps = require(script.Parent.FieldProps)
 
 type DestructibleKind = "Normal" | "Fragile" | "Explosive" | "HighValue"
 
@@ -2504,6 +2505,8 @@ local function buildField(arena: Instance, theme: Theme)
 	spawn.TopSurface = Enum.SurfaceType.Smooth
 	spawn.Parent = arena
 
+	-- スコア表とショップ（発射位置の範囲と反射壁より外側）
+	FieldProps.build(arena)
 end
 
 -- Phase 9：城壁（塀）の見た目：石垣の上に白壁（こげ茶の柱）、いちばん上に瓦屋根。

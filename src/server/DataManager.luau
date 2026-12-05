@@ -14,6 +14,21 @@ local Config = require(Shared:WaitForChild("Config"))
 
 export type SoundSettings = { Bgm: number, Se: number, Muted: boolean }
 
+-- ステージごとの累計（あとで集計できるように、確定した数値を足していく）
+export type StageStats = {
+	Plays: number, -- 最後まで終えたプレイの数
+	Shots: number, -- 撃った回数（スコアが確定したショット）
+	Shockwaves: number, -- 衝撃波を出した回数
+	TotalScore: number, -- 全ショットのスコアの合計
+	Destruction: number, -- 内訳の合計
+	Chain: number,
+	Physics: number,
+	Target: number,
+	Collected: number, -- 収集物を拾った回数（図鑑に登録済みのものも数える）
+}
+
+local STAT_KEYS = { "Plays", "Shots", "Shockwaves", "TotalScore", "Destruction", "Chain", "Physics", "Target", "Collected" }
+
 export type Profile = {
 	Version: number,
 	BestScores: { [string]: number }, -- ステージ ID → 自己ベスト
@@ -22,6 +37,8 @@ export type Profile = {
 	Unlocked: { [string]: boolean }, -- 解放済みのステージ（UnlockCost > 0 のもの）
 	SelectedStage: string, -- 最後に選んだステージ（次回はこのステージから）
 	Sound: SoundSettings, -- 音量（段階 0〜Config.Audio.Levels）とミュート
+	Stats: { [string]: StageStats }, -- ステージ ID → 累計（集計用。表示はまだしない）
+	CoinsEarned: number, -- これまでに獲得したコインの合計（使った分を引かない）
 }
 
 local PROFILE_VERSION = 2
@@ -68,6 +85,28 @@ local function nonNegative(v: unknown): number
 	return 0
 end
 
+local function newStats(): StageStats
+	return {
+		Plays = 0,
+		Shots = 0,
+		Shockwaves = 0,
+		TotalScore = 0,
+		Destruction = 0,
+		Chain = 0,
+		Physics = 0,
+		Target = 0,
+		Collected = 0,
+	}
+end
+
+local function statsCopy(stats: { [string]: StageStats }): { [string]: StageStats }
+	local copy: { [string]: StageStats } = {}
+	for id, s in stats do
+		copy[id] = table.clone(s)
+	end
+	return copy
+end
+
 local function newProfile(): Profile
 	local best: { [string]: number } = {}
 	for _, stage in Config.Stages do
@@ -81,6 +120,8 @@ local function newProfile(): Profile
 		Unlocked = {},
 		SelectedStage = Config.DefaultStage,
 		Sound = { Bgm = Config.Audio.DefaultBgm, Se = Config.Audio.DefaultSe, Muted = false },
+		Stats = {},
+		CoinsEarned = 0,
 	}
 end
 
@@ -123,6 +164,18 @@ local function normalize(raw: unknown): Profile
 	if typeof(data.Sound) == "table" then
 		profile.Sound = DataManager.normalizeSound(data.Sound.Bgm, data.Sound.Se, data.Sound.Muted)
 	end
+	if typeof(data.Stats) == "table" then
+		for id, raw in data.Stats do
+			if isStage(id) and typeof(raw) == "table" then
+				local s = newStats()
+				for _, key in STAT_KEYS do
+					(s :: any)[key] = nonNegative(raw[key])
+				end
+				profile.Stats[id] = s
+			end
+		end
+	end
+	profile.CoinsEarned = nonNegative(data.CoinsEarned)
 	return profile
 end
 
@@ -135,6 +188,8 @@ local function serialize(profile: Profile): { [string]: any }
 		Unlocked = table.clone(profile.Unlocked),
 		SelectedStage = profile.SelectedStage,
 		Sound = table.clone(profile.Sound),
+		Stats = statsCopy(profile.Stats),
+		CoinsEarned = profile.CoinsEarned,
 	}
 end
 
@@ -260,8 +315,29 @@ function DataManager.addCoins(player: Player, amount: number)
 	local value = nonNegative(amount)
 	if profile and value > 0 then
 		profile.Coins += value
+		profile.CoinsEarned += value -- 累計（使っても減らさない）
 		dirty[player] = true
 	end
+end
+
+-- ステージごとの累計に足す（集計用）。delta のキーは StageStats の項目名、値は 0 以上の整数
+function DataManager.addStats(player: Player, stageId: string, delta: { [string]: number })
+	local profile = profiles[player]
+	if not profile or not isStage(stageId) then
+		return
+	end
+	local s = profile.Stats[stageId]
+	if not s then
+		s = newStats()
+		profile.Stats[stageId] = s
+	end
+	for _, key in STAT_KEYS do
+		local v = delta[key]
+		if v then
+			(s :: any)[key] += nonNegative(v)
+		end
+	end
+	dirty[player] = true
 end
 
 -- 図鑑に登録する。新しく登録したら true

@@ -183,7 +183,7 @@ end
 -- 効果音とは別の SoundGroup（DSA_BGM）に入れ、消音は両方のグループに掛ける
 -- ============================================================
 
-type BgmSpec = { AssetId: string, Volume: number }
+type BgmSpec = { AssetId: string, Volume: number, PlaybackSpeed: number? }
 
 local function bgmSpecOf(stageId: string): BgmSpec?
 	local spec = (Config.BGM :: any)[stageId]
@@ -225,6 +225,7 @@ function SoundController.playBGM(stageId: string)
 	sound.Name = `BGM_{stageId}`
 	sound.SoundId = spec.AssetId
 	sound.Looped = true
+	sound.PlaybackSpeed = spec.PlaybackSpeed or 1 -- テンポ（Config.BGM。上げると音の高さも上がる）
 	sound.Volume = 0
 	sound.SoundGroup = bgmGroup
 	sound.Parent = folder

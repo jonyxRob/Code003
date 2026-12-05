@@ -27,6 +27,7 @@ local Locale = require(script.Parent.Locale)
 local SoundController = require(script.Parent.SoundController)
 local StageUI = require(script.Parent.StageUI)
 local SoundUI = require(script.Parent.SoundUI)
+local ShopUI = require(script.Parent.ShopUI)
 
 export type Callbacks = {
 	onSet: () -> (), -- 発射台をセットする
@@ -684,6 +685,7 @@ function applyLayout()
 	end
 	placeMuteButton()
 	SoundUI.setScale(bs)
+	ShopUI.setScale(panelScale)
 
 	-- 左下：照準のボタン（AimController が作る）
 	local gui = screenGui
@@ -880,6 +882,7 @@ function UIController.init(callbacks: Callbacks): ScreenGui
 		callbacks.onSoundChanged()
 	end)
 	muteButton.Activated:Connect(SoundUI.toggle)
+	ShopUI.init(gui) -- フィールドのショップの画面（中身は後で決める）
 
 	-- PC のキー操作（Config.Keys）：音・✋/✖・スコアの上げ方。
 	-- 発射・衝撃波・向き・位置は AimController、セットは LauncherController、もう一度は init、左上のパネルは StageUI
@@ -894,7 +897,8 @@ function UIController.init(callbacks: Callbacks): ScreenGui
 		elseif key == K.Cancel.Key then
 			-- 開いているパネルがあれば、まずそれを閉じる
 			local closedSound = SoundUI.close()
-			if StageUI.closePanels() or closedSound then
+			local closedShop = ShopUI.close()
+			if StageUI.closePanels() or closedSound or closedShop then
 				return
 			end
 			if currentState == "Aiming" and launcherReady then

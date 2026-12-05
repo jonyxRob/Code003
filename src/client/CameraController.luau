@@ -13,6 +13,7 @@
 local CollectionService = game:GetService("CollectionService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
@@ -100,6 +101,48 @@ local function scoutCFrame(dt: number): CFrame
 	return CFrame.lookAt(eye, Vector3.new(0, Config.FloorTopY, scoutZ))
 end
 
+-- フィールドで自由に見回すカメラ（右ドラッグ・ホイール・, . I O）。キャラクターを中心に回る
+local ORBIT = Config.Camera.Orbit
+local DEFAULT_PITCH = math.atan2(Config.Camera.FieldHeight, Config.Camera.FieldBack)
+local DEFAULT_DISTANCE = math.sqrt(Config.Camera.FieldHeight ^ 2 + Config.Camera.FieldBack ^ 2)
+local orbitActive = false -- 一度でも動かしたら true（いつもの視点に戻すまで）
+local orbitYaw = 0 -- ラジアン（0＝いつもと同じ、後ろから街の方向を見る）
+local orbitPitch = DEFAULT_PITCH
+local orbitZoom = 1
+local rotating = false -- 右ボタンを押している間
+local keyTurn = 0 -- , . （-1・0・1）
+local keyZoom = 0 -- I O
+
+local function resetOrbit()
+	orbitActive = false
+	orbitYaw = 0
+	orbitPitch = DEFAULT_PITCH
+	orbitZoom = 1
+end
+
+local function orbitCFrame(dt: number): CFrame
+	if keyTurn ~= 0 then
+		orbitYaw += math.rad(ORBIT.KeyRotateSpeed) * keyTurn * dt
+	end
+	if keyZoom ~= 0 then
+		orbitZoom = math.clamp(orbitZoom * (1 + ORBIT.KeyZoomSpeed * keyZoom * dt), ORBIT.ZoomMin, ORBIT.ZoomMax)
+	end
+	local pos = getCharacter()
+	if pos then
+		lastCharacter = ArenaClient.toLocal(pos)
+	end
+	local focus = lastCharacter + Vector3.new(0, ORBIT.FocusUp, 0)
+	local dist = DEFAULT_DISTANCE * orbitZoom
+	local h = dist * math.cos(orbitPitch)
+	local eye = focus + Vector3.new(math.sin(orbitYaw) * h, dist * math.sin(orbitPitch), math.cos(orbitYaw) * h)
+	return CFrame.lookAt(eye, focus)
+end
+
+-- フィールド（セット前・🎥 なし）で見回せるか
+local function canOrbit(): boolean
+	return mode == "Ground" and not scoutActive and not isLauncherReady()
+end
+
 local function aimCFrame(): CFrame
 	local c = Config.Camera
 	local x = getAim()
@@ -153,7 +196,16 @@ local function onRender(dt: number)
 		if scoutActive and isLauncherReady() then
 			CameraController.setScout(false) -- 発射台をセットしたら位置確認は終わり
 		end
-		target = if scoutActive then scoutCFrame(dt) elseif isLauncherReady() then aimCFrame() else fieldCFrame()
+		if scoutActive or isLauncherReady() then
+			resetOrbit() -- 位置確認・照準のあとは、いつもの視点から
+		end
+		target = if scoutActive then scoutCFrame(dt)
+			elseif isLauncherReady() then aimCFrame()
+			elseif orbitActive then orbitCFrame(dt)
+			else fieldCFrame()
+		if rotating then
+			UserInputService.MouseBehavior = Enum.MouseBehavior.LockCurrentPosition -- 回している間はマウスを止める
+		end
 	elseif mode == "Overview" then
 		target = overviewCFrame()
 	else
@@ -217,6 +269,67 @@ function CameraController.init(options: Options)
 	isLauncherReady = options.isLauncherReady
 	current = fieldCFrame() + ArenaClient.origin()
 	RunService:BindToRenderStep(BIND_NAME, Enum.RenderPriority.Camera.Value + 1, onRender)
+
+	-- フィールドで見回す：右ドラッグで回す、ホイールで寄る／引く、, . で回す、I O で寄る／引く
+	local function stopRotating()
+		if rotating then
+			rotating = false
+			UserInputService.MouseBehavior = Enum.MouseBehavior.Default
+		end
+	end
+	UserInputService.InputBegan:Connect(function(input: InputObject, processed: boolean)
+		local key = input.KeyCode
+		-- , . は Roblox 標準のカメラ操作が先に受け取る（processed = true で届く）。文字の入力中でなければ受け付ける
+		local camKey = key == Config.Keys.CamLeft.Key or key == Config.Keys.CamRight.Key
+		if processed and not (camKey and UserInputService:GetFocusedTextBox() == nil) then
+			return
+		end
+		if not canOrbit() then
+			return
+		end
+		if input.UserInputType == Enum.UserInputType.MouseButton2 then
+			rotating = true
+			orbitActive = true
+		elseif key == Config.Keys.CamLeft.Key then
+			keyTurn = -1
+			orbitActive = true
+		elseif key == Config.Keys.CamRight.Key then
+			keyTurn = 1
+			orbitActive = true
+		elseif key == Config.Keys.ZoomIn.Key then
+			keyZoom = -1
+			orbitActive = true
+		elseif key == Config.Keys.ZoomOut.Key then
+			keyZoom = 1
+			orbitActive = true
+		end
+	end)
+	UserInputService.InputEnded:Connect(function(input: InputObject)
+		local key = input.KeyCode
+		if input.UserInputType == Enum.UserInputType.MouseButton2 then
+			stopRotating()
+		elseif key == Config.Keys.CamLeft.Key or key == Config.Keys.CamRight.Key then
+			keyTurn = 0
+		elseif key == Config.Keys.ZoomIn.Key or key == Config.Keys.ZoomOut.Key then
+			keyZoom = 0
+		end
+	end)
+	UserInputService.InputChanged:Connect(function(input: InputObject, processed: boolean)
+		if input.UserInputType == Enum.UserInputType.MouseMovement then
+			if rotating then
+				if not canOrbit() then
+					stopRotating()
+					return
+				end
+				local speed = math.rad(ORBIT.RotateSpeed)
+				orbitYaw -= input.Delta.X * speed
+				orbitPitch = math.clamp(orbitPitch + input.Delta.Y * speed, math.rad(ORBIT.PitchMin), math.rad(ORBIT.PitchMax))
+			end
+		elseif input.UserInputType == Enum.UserInputType.MouseWheel and not processed and canOrbit() then
+			orbitActive = true
+			orbitZoom = math.clamp(orbitZoom * (1 - input.Position.Z * ORBIT.ZoomStep), ORBIT.ZoomMin, ORBIT.ZoomMax)
+		end
+	end)
 end
 
 -- 図鑑の収集物の位置確認（🎥）を始める／やめる。始めると街の手前から奥の壁まで自動で進んで止まる
@@ -250,6 +363,7 @@ end
 function CameraController.setState(state: Types.SessionState)
 	if state ~= "Idle" and state ~= "Aiming" and state ~= "Finished" then
 		CameraController.setScout(false)
+		resetOrbit() -- 発射したら、次のフィールドはいつもの視点から
 	end
 	if state == "Idle" or state == "Aiming" or state == "Finished" then
 		mode = "Ground"

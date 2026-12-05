@@ -333,6 +333,19 @@ local Config = {
 		Smooth = 8, -- 補間係数（大きいほど速く追いつく）
 		-- 図鑑の収集物の位置確認（フィールドで左上の 🎥 を押す）：街の上空を、手前から奥の壁まで自動で進んで止まる。
 		-- もう一度押すと元の視点に戻る。動いている間は収集物を壁越しでも光らせる（見た目だけ）
+		-- フィールド（セット前）で自由に見回す：右ドラッグで回す・ホイールで寄る／引く（PC は Roblox と同じ , . で回し I O で寄る／引く）。
+		-- 動かすとキャラクターを中心に回るカメラになり、発射台をセット・🎥・発射すると、いつもの視点に戻る
+		Orbit = {
+			RotateSpeed = 0.3, -- 度／ピクセル（右ドラッグ）
+			KeyRotateSpeed = 120, -- 度／秒（, .）
+			PitchMin = 8, -- 見下ろす角度（度）
+			PitchMax = 75,
+			ZoomStep = 0.12, -- ホイール1目盛りの割合
+			KeyZoomSpeed = 1.2, -- 割合／秒（I O）
+			ZoomMin = 0.35, -- いつもの距離（約 48）に対する倍率
+			ZoomMax = 2.5,
+			FocusUp = 4, -- 注視点（キャラクターの足元から上へ）
+		},
 		Scout = {
 			-- 城の天守（シャチホコの上端で床から約 121）より十分高く飛び、真上寄りに見下ろす（60 では天守にめり込んだ）
 			Height = 170, -- 床からの高さ
@@ -411,6 +424,40 @@ local Config = {
 		PlazaColor = Color3.fromRGB(176, 168, 156), -- フィールドの床（広場のタイル）
 		PlazaMaterial = Enum.Material.Pavement,
 	},
+	-- フィールドの小物（スコア表・ショップ）。位置はアリーナのローカル座標（X, Z。Z は LaunchLineZ から）。
+-- 発射位置の範囲（±LaunchHalfWidth = ±90）とアリーナの反射壁（±120）より外側に置き、照準と歩く道の邪魔をしない。
+	-- 正面は Face の点（フィールドの中ほど）へ向ける
+	FieldProps = {
+		Face = Vector3.new(0, 0, 80),
+		ScoreBoard = {
+			Position = Vector3.new(140, 0, 26),
+			BoardSize = Vector3.new(44, 28, 1), -- 板（幅・高さ・厚み）。34×22 では文字が小さくて読めなかった
+			Lift = 3, -- 床から板の下端までの高さ（支柱で支える）
+			PixelsPerStud = 40,
+			TopCount = 10, -- 各ステージの上位 10 位まで
+			RefreshInterval = 60, -- 秒（自己ベストが更新されたときは、その場で書き直す）
+			BoardColor = Color3.fromRGB(25, 30, 45),
+			FrameColor = Color3.fromRGB(230, 180, 60),
+			PostColor = Color3.fromRGB(90, 95, 110),
+			TitleColor = Color3.fromRGB(255, 215, 80),
+			TextColor = Color3.fromRGB(240, 240, 245),
+			EmptyText = "—",
+		},
+		Shop = {
+			Position = Vector3.new(-140, 0, 26),
+			Width = 22,
+			Depth = 10,
+			CounterHeight = 4,
+			RoofHeight = 14,
+			WoodColor = Color3.fromRGB(150, 100, 55),
+			CounterColor = Color3.fromRGB(190, 140, 80),
+			AwningColors = { Color3.fromRGB(220, 60, 60), Color3.fromRGB(245, 240, 230) },
+			SignColor = Color3.fromRGB(25, 30, 45),
+			SignText = "🛒 SHOP",
+			PromptDistance = 14,
+		},
+	},
+
 	-- 発射台＝巨大スリングショット（台座＋2本の支柱＋ゴム＋玉を包む革）。大砲はステージ2（城）用に取っておく
 	-- クライアントの見た目だけ。玉＝発射位置を革で包み、照準で玉と一緒に動いて向きを変える
 	Launcher = {
@@ -690,6 +737,9 @@ local Config = {
 			SoundBgm = { ja = "BGM", en = "Music" },
 			SoundSe = { ja = "効果音", en = "Effects" },
 			SoundMute = { ja = "ミュート", en = "Mute" },
+			-- ショップ（中身は後で決める）
+			ShopTitle = { ja = "ショップ", en = "Shop" },
+			ShopComingSoon = { ja = "準備中です。おたのしみに！", en = "Coming soon!" },
 			-- 結果の内訳
 			RowDestruction = { ja = "破壊", en = "Destroy" },
 			RowChain = { ja = "連鎖", en = "Chain" },
@@ -971,6 +1021,8 @@ local Config = {
 		DestructibleExplosive = "Destructible_Explosive",
 		DestructibleHighValue = "Destructible_HighValue",
 		Collectible = "Collectible", -- 図鑑の収集物の当たり箱（破壊対象ではない）
+		ScoreBoard = "DSA_ScoreBoard", -- フィールドのスコア表の板（サーバーが中身を書く）
+		ShopPrompt = "DSA_ShopPrompt", -- ショップの ProximityPrompt（クライアントがショップの画面を開く）
 	},
 	CollisionGroups = {
 		Bullet = "Bullet",
@@ -1183,6 +1235,12 @@ local Config = {
 		Catalog = { Key = Enum.KeyCode.C, Label = "C" }, -- 図鑑を開く／閉じる
 		Scout = { Key = Enum.KeyCode.V, Label = "V" }, -- 🎥 位置確認カメラ
 		Guide = { Key = Enum.KeyCode.H, Label = "H" }, -- スコアの上げ方を開く／閉じる
+		Shop = { Key = Enum.KeyCode.F, Label = "F" }, -- ショップの前で開く（E は発射台へ歩くキーなので使わない）
+		-- フィールドで見回す（Roblox の標準と同じキー。マウスは右ドラッグ・ホイール）
+		CamLeft = { Key = Enum.KeyCode.Comma, Label = "," },
+		CamRight = { Key = Enum.KeyCode.Period, Label = "." },
+		ZoomIn = { Key = Enum.KeyCode.I, Label = "I" },
+		ZoomOut = { Key = Enum.KeyCode.O, Label = "O" },
 	},
 
 	-- BGM（クライアント。ステージごとにループ再生し、切り替えはフェードでつなぐ）。
@@ -1191,7 +1249,10 @@ local Config = {
 	-- 音量は効果音より控えめにする（効果音は MasterVolume 0.5 の下で 0.7〜1.0）
 	BGM = {
 		Stage1_Town = { AssetId = "rbxassetid://1836356253", Volume = 0.3 }, -- 仮：APM「Action Sports」
-		Stage2_Castle = { AssetId = "rbxassetid://1847354862", Volume = 0.35 }, -- 仮：APM「National Rock Anthem Of Japan E」（和ロック）
+		-- 和ロックで、もっとテンポの速い曲に（ユーザー指示）。DistroKid 公式「Fallin' in Love "J-Rocks" Japanese Energic Rock」
+		-- 候補：rbxassetid://128758440596242（DistroKid 公式「JAPANESE_ROCK」）。前の曲：rbxassetid://1847354862（APM「National Rock Anthem Of Japan E」）
+		-- PlaybackSpeed（省略で 1）を上げるとテンポが速くなる（音の高さも上がる）
+		Stage2_Castle = { AssetId = "rbxassetid://109435748819424", Volume = 0.35, PlaybackSpeed = 1 },
 		FadeDuration = 0.8, -- ステージを切り替えるときのフェードアウト・フェードインの秒数
 	},
 }
