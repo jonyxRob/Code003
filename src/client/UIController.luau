@@ -35,6 +35,7 @@ export type Callbacks = {
 	onFire: () -> (),
 	onShockwave: () -> (),
 	onCancelSet: () -> (), -- 発射台のセットをやめる（✋）
+	onEndPlay: () -> (), -- 途中でプレイを終えて結果を見る（✋のあとの確認で「結果を見る」）
 	onRetry: () -> (),
 	onSelectStage: (stageId: string) -> (), -- Phase 9：ステージを切り替える
 	onSoundChanged: () -> (), -- 音量を変えた（保存のため。値は SoundController から読む）
@@ -51,6 +52,7 @@ local mainButton: TextButton? = nil
 local mainCaption: TextLabel? = nil
 local mainKeyBadge: TextLabel? = nil -- PC：メインボタンのキー（E／Space／X／R）
 local cancelSetButton: TextButton? = nil
+local endConfirmFrame: Frame? = nil -- 1発以上撃ったあとに✋を押したときの「ここで終わりますか？」
 
 -- 画面中央上部のコメント
 local bannerFrame: Frame? = nil
@@ -648,6 +650,16 @@ local function scaledOffset(u: UDim2, s: number): UDim2
 	return UDim2.new(u.X.Scale, u.X.Offset * s, u.Y.Scale, u.Y.Offset * s)
 end
 
+-- 途中終了の確認を閉じる（「続ける」・X キー・状態が変わったとき）。閉じたら true
+local function hideEndConfirm(): boolean
+	local frame = endConfirmFrame
+	if frame and frame.Visible then
+		frame.Visible = false
+		return true
+	end
+	return false
+end
+
 -- 何回目：上部のコメントの下（飛行中〜結果は、スコア枠の下へ下がったコメントの下）
 function placeShotsLabel()
 	local label = shotsLabel
@@ -837,6 +849,59 @@ function UIController.init(callbacks: Callbacks): ScreenGui
 	mainCaption = newCaption(button)
 	mainKeyBadge = keyBadge(button, Config.Keys.Set.Label) -- 文字は refresh で場面に合わせる
 
+	-- 途中終了の確認（1発以上撃ったあとに✋を押したとき）。「結果を見る」でプレイを終え、「続ける」で閉じる
+	do
+		local spec = UI.EndConfirm
+		local frame = Instance.new("Frame")
+		frame.Name = "EndConfirm"
+		frame.Size = spec.Size
+		frame.Position = spec.Position
+		frame.AnchorPoint = Vector2.new(0.5, 0.5)
+		frame.BackgroundColor3 = spec.BackColor
+		frame.BackgroundTransparency = spec.BackTransparency
+		frame.Visible = false
+		frame.ZIndex = 20
+		addCorner(frame, UDim.new(0, 14))
+		local title = newLabel("Title", Locale.get("EndConfirmTitle"), COLORS.Text, frame)
+		title.Size = UDim2.new(1, -20, 0, spec.TitleHeight)
+		title.Position = UDim2.fromOffset(10, 8)
+		title.ZIndex = 21
+		local function makeButton(name: string, text: string, color: Color3, x: number, onClick: () -> ())
+			local b = Instance.new("TextButton")
+			b.Name = name
+			b.Text = text
+			b.TextScaled = true
+			b.Size = UDim2.new(0.5, -15, 0, spec.ButtonHeight)
+			b.AnchorPoint = Vector2.new(x, 1)
+			b.Position = UDim2.new(x, if x == 0 then 10 else -10, 1, -10)
+			b.BackgroundColor3 = color
+			b.TextColor3 = COLORS.Text
+			b.ZIndex = 21
+			addCorner(b, UDim.new(0, 10))
+			b.Activated:Connect(onClick)
+			b.Parent = frame
+		end
+		makeButton("Continue", Locale.get("BtnContinue"), spec.ContinueColor, 0, function()
+			hideEndConfirm()
+		end)
+		makeButton("End", Locale.get("BtnEndPlay"), spec.EndColor, 1, function()
+			hideEndConfirm()
+			if currentState == "Aiming" then
+				callbacks.onEndPlay()
+			end
+		end)
+		frame.Parent = gui
+		endConfirmFrame = frame
+	end
+	-- ✋：セットをやめる。1発以上撃っていれば、続けて「ここで終わりますか？」を出す
+	local function cancelSet()
+		callbacks.onCancelSet()
+		local frame = endConfirmFrame
+		if frame and shotsFired >= 1 then
+			frame.Visible = true
+		end
+	end
+
 	-- セットをやめるボタン（発射ボタンの左）
 	local cancelSpec = UI.CancelSetButton
 	local cancelButton = Instance.new("TextButton")
@@ -852,7 +917,7 @@ function UIController.init(callbacks: Callbacks): ScreenGui
 	addCorner(cancelButton, UDim.new(0.5, 0))
 	cancelButton.Activated:Connect(function()
 		if currentState == "Aiming" and launcherReady then
-			callbacks.onCancelSet()
+			cancelSet()
 		end
 	end)
 	cancelButton.Parent = gui
@@ -948,11 +1013,11 @@ function UIController.init(callbacks: Callbacks): ScreenGui
 			-- 開いているパネルがあれば、まずそれを閉じる
 			local closedSound = SoundUI.close()
 			local closedShop = ShopUI.close()
-			if StageUI.closePanels() or closedSound or closedShop then
+			if StageUI.closePanels() or closedSound or closedShop or hideEndConfirm() then
 				return
 			end
 			if currentState == "Aiming" and launcherReady then
-				callbacks.onCancelSet() -- ✋
+				cancelSet() -- ✋
 			elseif currentState == "Finished" and not finalClosed then
 				finalClosed = true -- ✖ 結果を閉じる
 				refresh()
@@ -1118,6 +1183,9 @@ function UIController.setState(state: Types.SessionState)
 		comboMultiplier = 1
 	end
 	currentState = state
+	if state ~= "Aiming" then
+		hideEndConfirm()
+	end
 	StageUI.setState(state)
 	refresh()
 end

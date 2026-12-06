@@ -756,6 +756,9 @@ local Config = {
 			BtnShockwave = { ja = "衝撃波", en = "SHOCKWAVE" },
 			BtnClose = { ja = "閉じる", en = "CLOSE" }, -- ✖：結果のパネルを閉じる（「終了」と紛らわしいので分けた）
 			BtnCancel = { ja = "やめる", en = "CANCEL" },
+			EndConfirmTitle = { ja = "ここで終わりますか？", en = "End here?" }, -- 1発以上撃ったあとに✋を押したとき
+			BtnEndPlay = { ja = "結果を見る", en = "RESULTS" },
+			BtnContinue = { ja = "続ける", en = "KEEP GOING" },
 			BtnRetry = { ja = "もう一度", en = "RETRY" },
 			-- 音量パネル
 			SoundBgm = { ja = "BGM", en = "Music" },
@@ -968,6 +971,17 @@ local Config = {
 			RowHeight = 30,
 			ValueTextSize = 24, -- 数字の文字サイズ（全行で同じ。等幅フォント）
 			Padding = 10,
+		},
+		-- 途中終了の確認（1発以上撃ったあとに✋を押したとき。画面中央）
+		EndConfirm = {
+			Size = UDim2.fromOffset(300, 120),
+			Position = UDim2.fromScale(0.5, 0.5),
+			BackColor = Color3.fromRGB(25, 30, 45),
+			BackTransparency = 0.1,
+			TitleHeight = 40,
+			ButtonHeight = 44,
+			ContinueColor = Color3.fromRGB(80, 90, 110),
+			EndColor = Color3.fromRGB(60, 170, 90),
 		},
 		RetryButton = {
 			Height = 56,

@@ -34,6 +34,7 @@ local playResultRemote = remoteFolder:WaitForChild(Config.RemoteNames.PlayResult
 local scorePopupRemote = remoteFolder:WaitForChild(Config.RemoteNames.ScorePopup) :: RemoteEvent
 local setSoundRemote = remoteFolder:WaitForChild(Config.RemoteNames.SetSound) :: RemoteEvent
 local soundSaveToken = 0 -- 音量の保存：最後の変更だけを送る
+local endPlayRemote = remoteFolder:WaitForChild(Config.RemoteNames.EndPlay) :: RemoteEvent
 local selectStageRemote = remoteFolder:WaitForChild(Config.RemoteNames.SelectStage) :: RemoteEvent
 local profileRemote = remoteFolder:WaitForChild(Config.RemoteNames.Profile) :: RemoteEvent
 
@@ -153,6 +154,10 @@ local gui = UIController.init({
 	onRetry = function()
 		print("[Client] retry")
 		startRemote:FireServer() -- サーバーは Finished からの Start を受け付け、リセット済みの街で即 Aiming にする
+	end,
+	onEndPlay = function()
+		print("[Client] end play early")
+		endPlayRemote:FireServer() -- サーバーが検証して（照準中・1発以上撃った後）Finished にする
 	end,
 	onSelectStage = function(stageId: string)
 		print(`[Client] select stage {stageId}`)
