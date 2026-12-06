@@ -12,6 +12,7 @@
 -- 表示する値はサーバーから届いたものだけ（スコアの計算はしない）。ラベル・色・配置・文章は Config.UI に集約
 
 local Debris = game:GetService("Debris")
+local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -93,6 +94,7 @@ local liveShown = 0 -- 表示中の値（目標へ高速でカウントアップ
 -- Phase 7：画面サイズへの対応（applyLayout が画面の大きさ・向きから決める）
 local scoreZone: Frame? = nil
 local muteButtonRef: TextButton? = nil
+local coinLabel: TextLabel? = nil -- 左上の 💰 持っているコイン
 local updateSoundButton: () -> () = function() end -- 🔊/🔇 の表示を今の音量に合わせる
 local soundApplied = false -- 保存してあった音量をプロフィールから反映したか（最初の1回だけ）
 local screenGui: ScreenGui? = nil
@@ -100,7 +102,8 @@ local layoutScales: { [string]: UIScale } = {} -- 部品名 → 配置用の UIS
 local panelScale = 1 -- スコア枠・スコアの上げ方・結果パネルなどの倍率
 local buttonScale = 1 -- 右下のボタン・照準のボタンの倍率
 local compactScreen = false -- スマホ横（低い画面）か縦向き：スコアの上げ方は閉じた状態から
-local topInset = 0 -- 縦向きだけ：上部のコメント・スコア枠を右上（何回目・音）の下へずらす量
+local bannerFit = 1 -- 上部のコメントの大きさの倍率（スマホ横は小さくして、結果パネルを上から広く使う）
+local topInset = 0 -- 上部のコメント・スコア枠・何回目を下へずらす量（縦向き、スマホ横は左上のボタンの列の下へ）
 local applyLayout: () -> () -- 下で定義する
 local placeShotsLabel: () -> () -- 下で定義する（何回目の位置）
 
@@ -245,6 +248,15 @@ local function placeMuteButton()
 	local y = UI.MuteButton.Position.Y.Offset
 	mute.Size = UDim2.fromOffset(UI.MuteButton.Size.X.Offset * buttonScale, UI.MuteButton.Size.Y.Offset * buttonScale)
 	mute.Position = UDim2.fromOffset(x * buttonScale, y * buttonScale)
+	-- 持っているコイン：🔊 の右。ボタンと縦の中心をそろえる
+	local coin = coinLabel
+	if coin then
+		local cs = UI.CoinDisplay
+		local size = UI.MuteButton.Size
+		coin.Position = UDim2.fromOffset((x + size.X.Offset + cs.Gap) * buttonScale, (y + size.Y.Offset / 2) * buttonScale)
+		coin.Size = UDim2.fromOffset(0, cs.Height * buttonScale)
+		coin.TextSize = cs.TextSize * buttonScale
+	end
 end
 
 local function refresh()
@@ -645,7 +657,7 @@ function placeShotsLabel()
 	local spec = UI.ShotsLeft
 	local low = currentState == "InFlight" or currentState == "Settling" or currentState == "ShotResult"
 	local bannerY = if low then UI.Banner.FlightPosition.Y.Offset * panelScale else UI.Banner.Position.Y.Offset
-	label.Position = UDim2.new(spec.Position.X.Scale, spec.Position.X.Offset, 0, bannerY + spec.BelowBanner + topInset)
+	label.Position = UDim2.new(spec.Position.X.Scale, spec.Position.X.Offset, 0, bannerY + spec.BelowBanner * bannerFit + topInset)
 end
 
 function applyLayout()
@@ -663,8 +675,24 @@ function applyLayout()
 	panelScale = math.clamp(fit, R.MinPanelScale, 1)
 	buttonScale = math.clamp(fit, R.MinButtonScale, 1)
 	compactScreen = portrait or view.Y < R.CompactHeight
-	topInset = if portrait then R.PortraitTopInset else 0
 	local bs = buttonScale
+	if portrait then
+		topInset = R.PortraitTopInset
+	elseif view.Y < R.CompactHeight then
+		-- スマホ横：画面の幅が狭く、上部のコメントが左上のボタンの列（とコイン）に重なるので、列の下から並べる
+		local rowBottom = (UI.MuteButton.Position.Y.Offset + UI.MuteButton.Size.Y.Offset + R.CompactRowGap) * bs
+		topInset = math.max(0, rowBottom - UI.Banner.Position.Y.Offset)
+	else
+		topInset = 0
+	end
+	-- 上部のコメント：スマホ横は画面の高さに合わせて小さく（結果パネルを上から広く使えるように）
+	bannerFit = if not portrait and view.Y < R.CompactHeight then panelScale else 1
+	if bannerFrame then
+		bannerFrame.Size = UDim2.new(UI.Banner.Size.X.Scale, 0, 0, UI.Banner.Size.Y.Offset * bannerFit)
+	end
+	if bannerSub then
+		bannerSub.Size = UDim2.new(UI.Banner.SubSize.X.Scale, 0, 0, UI.Banner.SubSize.Y.Offset * bannerFit)
+	end
 
 	-- 右下：メインボタン（発射・衝撃波・セット）は大きさと位置を直接、他のボタンは位置と大きさを倍率で
 	local fire = UI.FireButton
@@ -737,12 +765,20 @@ function applyLayout()
 		if panel then
 			local height = if key == "ShotResultPanel" then rp.ShotHeight else rp.FinalHeight
 			local s = math.min(1, view.X * rp.WidthScale / rp.MaxWidth, view.Y * R.ResultMaxHeightScale / height)
-			setLayoutScale(key, panel, math.max(s, R.MinPanelScale))
-			-- 低い画面（スマホ横）では中央に置くと上部のコメントのヒントに重なるので、その下から並べる
+			-- 低い画面（スマホ横）では中央に置くと上部のコメントのヒントに重なるので、その下から並べる。
+			-- 下にはみ出さないよう、残りの高さに収まるまで縮める（パネルの最小倍率より小さくてもよい）
 			if not portrait and view.Y < R.CompactHeight then
+				local b = UI.Banner
+				local bannerBottom = b.Position.Y.Offset + (b.Size.Y.Offset + 2 + b.SubSize.Y.Offset) * bannerFit
+				local top = topInset + bannerBottom + R.CompactResultGap
+				local guiHeight = view.Y - GuiService:GetGuiInset().Y
+				local room = guiHeight - top - R.CompactResultBottomMargin
+				local fitRoom = math.max(room / height, R.CompactResultMinScale)
+				setLayoutScale(key, panel, math.min(math.max(s, R.MinPanelScale), fitRoom))
 				panel.AnchorPoint = Vector2.new(0.5, 0)
-				panel.Position = UDim2.new(0.5, 0, 0, R.CompactResultTop)
+				panel.Position = UDim2.new(0.5, 0, 0, top)
 			else
+				setLayoutScale(key, panel, math.max(s, R.MinPanelScale))
 				panel.AnchorPoint = Vector2.new(0.5, 0.5)
 				panel.Position = rp.Position
 			end
@@ -933,6 +969,28 @@ function UIController.init(callbacks: Callbacks): ScreenGui
 	updateMuteButton()
 	muteButton.Parent = gui
 	muteButtonRef = muteButton
+
+	-- 持っているコイン（左上の列、🔊 の右。プロフィールが届いたら出す）
+	local coinSpec = UI.CoinDisplay
+	local coin = newLabel("Coins", "", coinSpec.TextColor, gui)
+	coin.TextScaled = false
+	-- TextScaled を true にすると TextWrapped も true になる。幅を文字に合わせる（AutomaticSize）ときに折り返すと、
+	-- 数字が2行目へ送られて見えなくなる（💰 だけ出ていた）ので、折り返さない
+	coin.TextWrapped = false
+	coin.TextSize = coinSpec.TextSize
+	coin.Font = Enum.Font.GothamBlack
+	coin.BackgroundColor3 = coinSpec.BackColor
+	coin.BackgroundTransparency = coinSpec.BackTransparency
+	coin.AutomaticSize = Enum.AutomaticSize.X
+	coin.AnchorPoint = Vector2.new(0, 0.5)
+	coin.Size = UDim2.fromOffset(0, coinSpec.Height)
+	coin.Visible = false
+	addCorner(coin, UDim.new(0.5, 0))
+	local coinPad = Instance.new("UIPadding")
+	coinPad.PaddingLeft = UDim.new(0, coinSpec.Padding)
+	coinPad.PaddingRight = UDim.new(0, coinSpec.Padding)
+	coinPad.Parent = coin
+	coinLabel = coin
 
 	-- 画面上部中央のスコア枠（縦並びで固定）：スコア → コンボ。他の文字はこの枠に重ねない
 	local zoneSpec = UI.ScoreZone
@@ -1171,6 +1229,11 @@ end
 -- Phase 9：サーバーから届いたプロフィール（ステージ選択・図鑑・最終結果の順位の表示）
 function UIController.setProfile(profile: Types.PublicProfile)
 	StageUI.setProfile(profile)
+	local coin = coinLabel
+	if coin then
+		coin.Text = `{UI.StageSelect.CoinIcon} {formatNumber(profile.coins)}`
+		coin.Visible = true
+	end
 	placeMuteButton() -- プロフィールが届くと左上のボタンが出る
 	-- 保存してあった音量：最初に届いたときだけ反映する（その後はこの画面で変えた値が正しい）
 	local s = profile.sound

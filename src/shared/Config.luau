@@ -475,6 +475,11 @@ local Config = {
 		},
 	},
 
+	-- キャラクター：ジャンプはしない（0）。スマホのジャンプボタンが右下の ▲・発射ボタンと重なって押せなかったため、ボタンごと出さない
+	Character = {
+		JumpHeight = 0,
+	},
+
 	-- 発射台＝巨大スリングショット（台座＋2本の支柱＋ゴム＋玉を包む革）。大砲はステージ2（城）用に取っておく
 	-- クライアントの見た目だけ。玉＝発射位置を革で包み、照準で玉と一緒に動いて向きを変える
 	Launcher = {
@@ -665,6 +670,8 @@ local Config = {
 		ScreenGuiName = "DSA_UI",
 		-- 表示する言語："Auto"（端末の Roblox の言語。日本語なら日本語、それ以外は英語）／"ja"／"en"（確認用に固定）
 		Language = "Auto",
+		-- スマホの画面の向き：横固定。上下を逆に持ったときは自動で 180° 回る（LandscapeSensor）
+		ScreenOrientation = Enum.ScreenOrientation.LandscapeSensor,
 		-- 照準前（発射台をセットする前）は、発射ボタンと同じ位置・大きさでセットボタンになる
 		SetButton = {
 			Text = "▲", -- 🎯 は意味が分かりにくいとの指摘で、発射台へのボタンと同じ記号にする
@@ -924,6 +931,16 @@ local Config = {
 			BackTransparency = 0.15,
 		},
 		-- 音の ON/OFF（左上のボタンの列、🎥 の右。いつでも押せる。PC は M キーでも切り替え）
+		-- 持っているコイン（左上のボタンの列、🔊 の右。いつでも出す）。中身はプロフィールの coins
+		CoinDisplay = {
+			Height = 40,
+			Gap = 8, -- 🔊 との間
+			TextSize = 24,
+			Padding = 12, -- 左右の余白
+			BackColor = Color3.fromRGB(15, 20, 30),
+			BackTransparency = 0.25,
+			TextColor = Color3.fromRGB(255, 215, 80),
+		},
 		MuteButton = {
 			Size = UDim2.fromOffset(56, 56), -- 左上のボタン（StageSelect.ButtonSize）と同じ
 			Position = UDim2.new(0, 204, 0, 8), -- 3つとも見えているとき。実際の X は見えているボタンの数で詰める（UIController.placeMuteButton）
@@ -979,11 +996,14 @@ local Config = {
 			MinButtonScale = 0.75, -- 発射・衝撃波（96→72）・照準のボタン（72→54）。指で押せる 44 以上を保つ
 			CompactHeight = 500, -- 画面の高さがこれ未満（スマホ横）か縦向きなら、スコアの上げ方は閉じた状態から
 			PortraitTopInset = 76, -- 縦向き：右上（何回目・音）の下から、上部のコメント・スコア枠を並べる（幅が狭く横に並べると重なる）
+			CompactRowGap = 4, -- スマホ横：上部のコメント・スコア枠・何回目を、左上のボタンの列の下（この間隔）から並べる（狭くて重なっていた）
 			PortraitGuideY = 104, -- 縦向きのスコアの上げ方の位置（PortraitTopInset からの距離。上部のコメントの下）
 			PortraitGuideWidthScale = 0.92,
 			PortraitStackGap = 34, -- 縦向き：右下のボタンを縦に積む間隔（ボタンの下の説明の分）
 			ResultMaxHeightScale = 0.86, -- 結果パネルが画面の高さのこの割合に収まるよう縮める
-			CompactResultTop = 96, -- 低い画面（スマホ横）では結果パネルの上端をここに置く（上部のコメントとヒントの下）
+			CompactResultGap = 4, -- 低い画面（スマホ横）では結果パネルを、上部のコメントとヒントのすぐ下（この間隔）から並べる
+			CompactResultBottomMargin = 6, -- スマホ横：結果パネルの下の余白（はみ出さないように縮める）
+			CompactResultMinScale = 0.4, -- スマホ横：結果パネルを縮めるときの下限
 		},
 		-- Phase 9：ステージ選択と図鑑（左上のボタン → 画面中央のパネル）。アイコンと数字だけ（言語非依存）
 		StageSelect = {

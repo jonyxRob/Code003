@@ -16,6 +16,12 @@ local GameServer = require(script.GameServer)
 -- キャラクターは自動では出さない。GameServer が専用アリーナを作ってから、そのフィールドに出す
 Players.CharacterAutoLoads = false
 
+-- ジャンプはしない（ゲームに使わない）。ジャンプできないと、スマホのジャンプボタンも出なくなる
+-- （出ていると、右下の ▲（発射台へ）・発射ボタンと重なって押せなかった）
+local StarterPlayer = game:GetService("StarterPlayer")
+StarterPlayer.CharacterUseJumpPower = false
+StarterPlayer.CharacterJumpHeight = Config.Character.JumpHeight
+
 -- CollisionGroup：Bullet × ReflectWall は衝突しない（壁反射はスクリプトで行う）。それ以外は衝突する
 for _, name in { Config.CollisionGroups.Bullet, Config.CollisionGroups.ReflectWall } do
 	if not PhysicsService:IsCollisionGroupRegistered(name) then

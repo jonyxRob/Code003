@@ -10,6 +10,10 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config"))
 local Types = require(Shared:WaitForChild("Types"))
 
+-- スマホは横固定（上下を逆に持ったときだけ 180° 回る）。place の設定（StarterGui.ScreenOrientation）が違っていても、ここで合わせる
+local playerGui = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui") :: PlayerGui
+playerGui.ScreenOrientation = Config.UI.ScreenOrientation
+
 local AimController = require(script.AimController)
 local CameraController = require(script.CameraController)
 local LauncherController = require(script.LauncherController)
