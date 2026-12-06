@@ -193,6 +193,7 @@ local function finishPlay(player: Player, session: PlayerSession, endedEarly: bo
 	if improved then
 		RankingService.submit(player, stageId, session.bestTotal, oldBest)
 	end
+	RankingService.submitPlay(player, stageId, session.bestTotal) -- 期間別（日・週・月）のスコア表
 	local coins = math.floor(session.bestTotal / Config.Data.ScorePerCoin)
 	DataManager.addCoins(player, coins)
 	DataManager.addStats(player, stageId, { Plays = 1 }) -- 集計用：最後まで終えたプレイの数
@@ -705,7 +706,7 @@ function GameServer.init(r: Remotes)
 
 	RunService.Heartbeat:Connect(updateShots)
 	DataManager.init()
-	ScoreBoard.init()
+	ScoreBoard.init(r)
 
 	-- 参加：プロフィールの読み込み（待つ）→ 前回のステージで専用アリーナ → セッション → プロフィールを送る
 	local function onPlayerAdded(player: Player)
@@ -718,7 +719,6 @@ function GameServer.init(r: Remotes)
 		for id, best in profile.BestScores do
 			RankingService.noteBest(player, id, best)
 		end
-		ScoreBoard.refreshSoon()
 		local stageId = profile.SelectedStage
 		if not StageBuilder.isStage(stageId) or not DataManager.isUnlocked(player, stageId) then
 			stageId = Config.DefaultStage

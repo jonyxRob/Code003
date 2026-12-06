@@ -102,6 +102,7 @@ local buttonScale = 1 -- 右下のボタン・照準のボタンの倍率
 local compactScreen = false -- スマホ横（低い画面）か縦向き：スコアの上げ方は閉じた状態から
 local topInset = 0 -- 縦向きだけ：上部のコメント・スコア枠を右上（何回目・音）の下へずらす量
 local applyLayout: () -> () -- 下で定義する
+local placeShotsLabel: () -> () -- 下で定義する（何回目の位置）
 
 local currentState: Types.SessionState = "Idle"
 local shockwaveUsed = false
@@ -305,6 +306,7 @@ local function refresh()
 		label.Text = (Locale.get("ShotCount"):gsub("{n}", tostring(n)))
 		label.Visible = currentState ~= "Idle" and currentState ~= "Finished"
 	end
+	placeShotsLabel()
 
 	-- スコアの上げ方：照準前・照準中だけ。1発目の前は開き、その後は見出しだけ（押すと開く）
 	local gp = guidePanel
@@ -634,6 +636,18 @@ local function scaledOffset(u: UDim2, s: number): UDim2
 	return UDim2.new(u.X.Scale, u.X.Offset * s, u.Y.Scale, u.Y.Offset * s)
 end
 
+-- 何回目：上部のコメントの下（飛行中〜結果は、スコア枠の下へ下がったコメントの下）
+function placeShotsLabel()
+	local label = shotsLabel
+	if not label then
+		return
+	end
+	local spec = UI.ShotsLeft
+	local low = currentState == "InFlight" or currentState == "Settling" or currentState == "ShotResult"
+	local bannerY = if low then UI.Banner.FlightPosition.Y.Offset * panelScale else UI.Banner.Position.Y.Offset
+	label.Position = UDim2.new(spec.Position.X.Scale, spec.Position.X.Offset, 0, bannerY + spec.BelowBanner + topInset)
+end
+
 function applyLayout()
 	local camera = Workspace.CurrentCamera
 	if not camera then
@@ -677,12 +691,12 @@ function applyLayout()
 		cancel.Position = scaledOffset(cancelPos, bs)
 	end
 
-	-- 右上：何回目／左上の列：音
+	-- 上の中央：何回目／左上の列：音
 	local shots = shotsLabel
 	if shots then
 		shots.Size = scaledOffset(UI.ShotsLeft.Size, bs)
-		shots.Position = scaledOffset(UI.ShotsLeft.Position, bs)
 	end
+	placeShotsLabel()
 	placeMuteButton()
 	SoundUI.setScale(bs)
 	ShopUI.setScale(panelScale)

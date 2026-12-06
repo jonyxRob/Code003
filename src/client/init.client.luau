@@ -17,6 +17,7 @@ local EffectsController = require(script.EffectsController)
 local SoundController = require(script.SoundController)
 local UIController = require(script.UIController)
 local ArenaClient = require(script.ArenaClient)
+local ScoreBoardUI = require(script.ScoreBoardUI)
 
 local remoteFolder = ReplicatedStorage:WaitForChild("Remotes")
 local startRemote = remoteFolder:WaitForChild(Config.RemoteNames.Start) :: RemoteEvent
@@ -37,6 +38,7 @@ ArenaClient.wait()
 
 SoundController.init()
 EffectsController.init()
+ScoreBoardUI.init() -- フィールドのスコア表（自分のアリーナの板に描く）
 
 local function toSessionState(value: unknown): Types.SessionState?
 	if value == "Idle" then
@@ -194,6 +196,7 @@ local function onProfile(value: unknown)
 	UIController.setProfile(p :: Types.PublicProfile)
 	-- BGM：参加直後とステージを切り替えた後に、今いるステージの曲へ（同じステージなら流し続ける）
 	SoundController.playBGM(p.stageId)
+	ScoreBoardUI.setStage(p.stageId) -- スコア表は、いま遊んでいるステージを出す
 end
 profileRemote.OnClientEvent:Connect(onProfile)
 

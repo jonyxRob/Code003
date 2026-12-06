@@ -1,102 +1,56 @@
 --!strict
--- フィールドのスコア表（FieldProps が作る板）に、各ステージの上位 10 位のスコアを書く（ユーザー名は出さない）
--- ・RefreshInterval ごとと、自己ベストが更新されたとき（RankingService.onChanged）と、参加したときに書き直す
--- ・順位表は RankingService.getTop（DataStore の順位表とこのサーバーの記録を合わせたもの）
--- ・新しく作られたアリーナの板（タグ ScoreBoard）には、最後に読んだ内容をすぐ書く
+-- フィールドのスコア表の窓口（サーバー）。板の中身は各クライアントが自分の画面で描く（自分の行を光らせるため）
+-- ・GetBoard（RemoteFunction）：ステージ・期間（日・週・月・全期間）を受け取り、上位 TopCount 人と自分のその期間のベストを返す
+-- ・だれかのスコアが入ったら BoardChanged（ステージ ID）を全員に送り、読み直させる
+-- ・ユーザー名はここでは送らない（UserId だけ。名前を出すかはクライアントの Config.FieldProps.ScoreBoard.ShowNames）
 
-local CollectionService = game:GetService("CollectionService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config"))
+local Types = require(Shared:WaitForChild("Types"))
 
 local RankingService = require(script.Parent.RankingService)
 
 local ScoreBoard = {}
 
 local SPEC = Config.FieldProps.ScoreBoard
+local MIN_INTERVAL = 0.2 -- 秒（1人あたりの問い合わせの最短間隔。短すぎる問い合わせには答えない）
 
-type Entry = { score: number } -- ユーザー名は出さない
+local lastCall: { [Player]: number } = {}
 
-local latest: { [string]: { Entry } } = {} -- ステージ ID → 上位
-local pending = false
-
-local function formatNumber(n: number): string
-	local s = tostring(math.floor(n))
-	local formatted = s:reverse():gsub("(%d%d%d)", "%1,"):reverse()
-	if formatted:sub(1, 1) == "," then
-		formatted = formatted:sub(2)
-	end
-	return formatted
-end
-
--- 1枚の板に書く
-local function fill(board: Instance)
-	local gui = board:FindFirstChild("Display")
-	if not gui then
-		return
-	end
+local function isStage(stageId: unknown): boolean
 	for _, stage in Config.Stages do
-		local col = gui:FindFirstChild(stage.Id)
-		local list = latest[stage.Id] or {}
-		if col then
-			for r = 1, SPEC.TopCount do
-				local row = col:FindFirstChild(`Row{r}`)
-				if row then
-					local entry = list[r]
-					local score = row:FindFirstChild("Score")
-					if score and score:IsA("TextLabel") then
-						score.Text = if entry then formatNumber(entry.score) else SPEC.EmptyText
-					end
-				end
-			end
+		if stage.Id == stageId then
+			return true
 		end
 	end
+	return false
 end
 
-local function fillAll()
-	for _, board in CollectionService:GetTagged(Config.Tags.ScoreBoard) do
-		fill(board)
-	end
-end
-
--- 順位表を読み直して、すべての板に書く（待つ）
-function ScoreBoard.refresh()
-	for _, stage in Config.Stages do
-		local ok, top = pcall(RankingService.getTop, stage.Id, SPEC.TopCount)
-		if ok then
-			latest[stage.Id] = top
-		else
-			warn(`[ScoreBoard] {stage.Id}: {top}`)
+function ScoreBoard.init(remotes: Types.Remotes)
+	remotes.GetBoard.OnServerInvoke = function(player: Player, stageId: unknown, period: unknown): Types.BoardData?
+		if typeof(stageId) ~= "string" or typeof(period) ~= "string" or not isStage(stageId) or not RankingService.isPeriod(period) then
+			return nil
 		end
-	end
-	fillAll()
-end
-
--- 少し後にまとめて書き直す（続けて呼ばれても1回にする。待たない）
-function ScoreBoard.refreshSoon()
-	if pending then
-		return
-	end
-	pending = true
-	task.delay(0.5, function()
-		pending = false
-		ScoreBoard.refresh()
-	end)
-end
-
-function ScoreBoard.init()
-	CollectionService:GetInstanceAddedSignal(Config.Tags.ScoreBoard):Connect(function(board: Instance)
-		task.defer(fill, board) -- 中身（SurfaceGui）がそろってから
-	end)
-	RankingService.onChanged = function(_stageId: string)
-		ScoreBoard.refreshSoon()
-	end
-	task.spawn(function()
-		while true do
-			ScoreBoard.refresh()
-			task.wait(SPEC.RefreshInterval)
+		local now = os.clock()
+		local last = lastCall[player]
+		if last and now - last < MIN_INTERVAL then
+			return nil
 		end
+		lastCall[player] = now
+		local ok, data = pcall(RankingService.getBoard, player, stageId, period, SPEC.TopCount)
+		if not ok then
+			warn(`[ScoreBoard] {stageId} {period}: {data}`)
+			return nil
+		end
+		return data
+	end
+	RankingService.onChanged = function(stageId: string)
+		remotes.BoardChanged:FireAllClients(stageId)
+	end
+	game:GetService("Players").PlayerRemoving:Connect(function(player: Player)
+		lastCall[player] = nil
 	end)
 end
 

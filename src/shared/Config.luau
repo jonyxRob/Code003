@@ -76,6 +76,11 @@ local Config = {
 		TopCount = 100,
 		SmallPopulation = 100,
 		CacheTime = 60, -- 秒（順位表・ヒストグラムの読み直し間隔）
+		-- 期間別の順位表（フィールドのスコア表）。OrderedDataStore の名前は PeriodStorePrefix ＋ステージ ID ＋ "_" ＋期間のキー
+		-- 期間のキー：日 "D20261206"、週 "W<月曜はじまりの週の通し番号>"、月 "M202612"。区切りは日本時間（TimeZoneOffset）
+		PeriodStorePrefix = "DSA_Period_v1_",
+		Periods = { "Day", "Week", "Month" }, -- スコア表のタブの順（"All" を足すと全期間も出せる）
+		TimeZoneOffset = 9 * 3600, -- 秒（日本時間 UTC+9 で日・週・月を区切る）
 		-- スコア帯の下限（昇順）。帯の中は直線で補間して割合を出す
 		BandEdges = {
 			0, 1000, 2500, 5000, 10000, 15000, 20000, 30000, 40000, 50000, 65000, 80000, 100000, 125000,
@@ -431,16 +436,28 @@ local Config = {
 		Face = Vector3.new(0, 0, 80),
 		ScoreBoard = {
 			Position = Vector3.new(140, 0, 26),
-			BoardSize = Vector3.new(44, 28, 1), -- 板（幅・高さ・厚み）。34×22 では文字が小さくて読めなかった
+			BoardSize = Vector3.new(48, 32, 1), -- 板（幅・高さ・厚み）。34×22・44×28 では文字が小さくて読みにくかった
 			Lift = 3, -- 床から板の下端までの高さ（支柱で支える）
 			PixelsPerStud = 40,
-			TopCount = 10, -- 各ステージの上位 10 位まで
-			RefreshInterval = 60, -- 秒（自己ベストが更新されたときは、その場で書き直す）
+			TopCount = 10, -- 上位 10 位まで
+			RefreshInterval = 60, -- 秒（だれかのスコアが入ったときは、その場で読み直す）
+			ShowNames = false, -- ユーザー名の列（作ってあるが、今は出さない。true で出す）
+			KeyDistance = 45, -- 板の中心からこの距離以内なら、G／T キーでステージ・期間を切り替えられる（キーは板のタブに出す）
+			KeyBadgeSize = 72, -- 画素（板の上のキーの札。52 では小さかった）
 			BoardColor = Color3.fromRGB(25, 30, 45),
 			FrameColor = Color3.fromRGB(230, 180, 60),
 			PostColor = Color3.fromRGB(90, 95, 110),
 			TitleColor = Color3.fromRGB(255, 215, 80),
 			TextColor = Color3.fromRGB(240, 240, 245),
+			SubTextColor = Color3.fromRGB(150, 160, 180),
+			TabColor = Color3.fromRGB(50, 58, 80),
+			TabActiveColor = Color3.fromRGB(230, 180, 60),
+			TabActiveTextColor = Color3.fromRGB(25, 30, 45),
+			-- 自分のスコア：金色の帯と光る縁取り（明滅する）
+			MeRowColor = Color3.fromRGB(255, 200, 60),
+			MeTextColor = Color3.fromRGB(30, 25, 10),
+			MeGlowColor = Color3.fromRGB(255, 245, 170),
+			MeGlowPeriod = 0.8, -- 秒（縁取りが明るくなって戻るまで）
 			EmptyText = "—",
 		},
 		Shop = {
@@ -664,7 +681,7 @@ local Config = {
 		},
 		-- 画面中央上部のコメント（何をするかを短く伝える）。sub は操作のヒント
 		Banner = {
-			Position = UDim2.new(0.5, 0, 0, 12), -- 画面上部の中央（何回目は右上へ移した）
+			Position = UDim2.new(0.5, 0, 0, 12), -- 画面上部の中央（何回目はこの下）
 			FlightPosition = UDim2.new(0.5, 0, 0, 160), -- 飛行中（上部のスコア枠＝スコアとコンボの下。枠と重ならない）
 			Size = UDim2.new(0.9, 0, 0, 52),
 			MaxTextSize = 44,
@@ -740,6 +757,13 @@ local Config = {
 			-- ショップ（中身は後で決める）
 			ShopTitle = { ja = "ショップ", en = "Shop" },
 			ShopComingSoon = { ja = "準備中です。おたのしみに！", en = "Coming soon!" },
+			-- フィールドのスコア表
+			BoardDay = { ja = "今日", en = "Today" },
+			BoardWeek = { ja = "今週", en = "This week" },
+			BoardMonth = { ja = "今月", en = "This month" },
+			BoardAll = { ja = "全期間", en = "All time" },
+			BoardYou = { ja = "あなた", en = "You" },
+			BoardNoScore = { ja = "まだ記録がありません", en = "No scores yet" },
 			-- 結果の内訳
 			RowDestruction = { ja = "破壊", en = "Destroy" },
 			RowChain = { ja = "連鎖", en = "Chain" },
@@ -871,10 +895,12 @@ local Config = {
 		},
 		-- 何回目のショットか（「1回目」など。画面の右上。中央上部のコメントの邪魔にならないように）
 		-- 縦の中心を左上のボタンの列（Y 8〜64、中心 36）にそろえる
+		-- 何回目：画面の上の中央、上部のコメント（Banner）の下（ユーザー指示）。飛行中〜結果はスコア枠の下へ下がったコメントの下
 		ShotsLeft = {
 			Size = UDim2.fromOffset(130, 34),
-			Position = UDim2.new(1, -16, 0, 19),
-			AnchorPoint = Vector2.new(1, 0),
+			Position = UDim2.new(0.5, 0, 0, 12), -- 使うのは X（中央）。Y は Banner の位置＋BelowBanner
+			AnchorPoint = Vector2.new(0.5, 0),
+			BelowBanner = 82, -- コメント（高さ 52）と補足（24）の下
 		},
 		-- 音量パネル（🔊 の下に開く）
 		SoundPanel = {
@@ -1021,7 +1047,7 @@ local Config = {
 		DestructibleExplosive = "Destructible_Explosive",
 		DestructibleHighValue = "Destructible_HighValue",
 		Collectible = "Collectible", -- 図鑑の収集物の当たり箱（破壊対象ではない）
-		ScoreBoard = "DSA_ScoreBoard", -- フィールドのスコア表の板（サーバーが中身を書く）
+		ScoreBoard = "DSA_ScoreBoard", -- フィールドのスコア表の板（中身は各クライアントが自分の画面で描く）
 		ShopPrompt = "DSA_ShopPrompt", -- ショップの ProximityPrompt（クライアントがショップの画面を開く）
 	},
 	CollisionGroups = {
@@ -1041,6 +1067,8 @@ local Config = {
 		SelectStage = "SelectStage", -- クライアント→サーバー (stageId: string)
 		Profile = "Profile", -- サーバー→クライアント (Types.PublicProfile)
 		SetSound = "SetSound", -- クライアント→サーバー (bgm: number, se: number, muted: boolean)。音量の保存
+		GetBoard = "GetBoard", -- RemoteFunction。クライアント→サーバー (stageId: string, period: string) → Types.BoardData
+		BoardChanged = "BoardChanged", -- サーバー→クライアント (stageId: string)。だれかのスコアが入った（スコア表を読み直す）
 	},
 
 	-- 演出（クライアント）
@@ -1236,6 +1264,9 @@ local Config = {
 		Scout = { Key = Enum.KeyCode.V, Label = "V" }, -- 🎥 位置確認カメラ
 		Guide = { Key = Enum.KeyCode.H, Label = "H" }, -- スコアの上げ方を開く／閉じる
 		Shop = { Key = Enum.KeyCode.F, Label = "F" }, -- ショップの前で開く（E は発射台へ歩くキーなので使わない）
+		-- スコア表の近くで（KeyDistance 以内）。押すたびに次のステージ／次の期間へ。キーは板のタブに出す
+		BoardStage = { Key = Enum.KeyCode.G, Label = "G" },
+		BoardPeriod = { Key = Enum.KeyCode.T, Label = "T" },
 		-- フィールドで見回す（Roblox の標準と同じキー。マウスは右ドラッグ・ホイール）
 		CamLeft = { Key = Enum.KeyCode.Comma, Label = "," },
 		CamRight = { Key = Enum.KeyCode.Period, Label = "." },

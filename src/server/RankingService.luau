@@ -25,7 +25,7 @@ local R = Config.Ranking
 local RankingService = {}
 
 local caches: { [string]: StageCache } = {}
-RankingService.onChanged = nil :: ((stageId: string) -> ())? -- 自己ベストが更新されたら呼ぶ（ScoreBoard が設定する）
+RankingService.onChanged = nil :: ((stageId: string) -> ())? -- スコアが入ったら呼ぶ（ScoreBoard が設定する。クライアントにスコア表を読み直させる）
 local warned = false
 
 local function warnOnce(message: string)
@@ -153,17 +153,16 @@ function RankingService.noteBest(player: Player, stageId: string, best: number)
 	t[player.UserId] = math.max(t[player.UserId] or 0, math.floor(best))
 end
 
--- スコア表：上位 count 人のスコア（降順。ユーザー名は出さない）。順位表（DataStore）とこのサーバーの記録を合わせる（待つ）
-function RankingService.getTop(stageId: string, count: number): { { score: number } }
-	refresh(stageId)
+-- 順位表（DataStore）の上位と、このサーバーで分かっている記録を合わせて、降順の上位 count 人にする
+local function mergeTop(stored: { { userId: number, score: number } }, known: { [number]: number }?, count: number): { Types.BoardEntry }
 	local merged: { [number]: number } = {}
-	for _, entry in getCache(stageId).top do
+	for _, entry in stored do
 		merged[entry.userId] = math.max(merged[entry.userId] or 0, entry.score)
 	end
-	for userId, score in knownBests[stageId] or {} do
+	for userId, score in known or {} do
 		merged[userId] = math.max(merged[userId] or 0, score)
 	end
-	local list: { { userId: number, score: number } } = {}
+	local list: { Types.BoardEntry } = {}
 	for userId, score in merged do
 		table.insert(list, { userId = userId, score = score })
 	end
@@ -173,11 +172,187 @@ function RankingService.getTop(stageId: string, count: number): { { score: numbe
 		end
 		return a.userId < b.userId
 	end)
-	local top: { { score: number } } = {}
+	local top: { Types.BoardEntry } = {}
 	for i = 1, math.min(count, #list) do
-		table.insert(top, { score = list[i].score })
+		table.insert(top, list[i])
 	end
 	return top
+end
+
+-- 全期間の上位 count 人（降順）。順位表（DataStore）とこのサーバーの記録を合わせる（待つ）
+function RankingService.getTop(stageId: string, count: number): { Types.BoardEntry }
+	refresh(stageId)
+	return mergeTop(getCache(stageId).top, knownBests[stageId], count)
+end
+
+-- ============================================================
+-- 期間別（日・週・月）の順位表：フィールドのスコア表
+-- ・プレイを終えるたびに、そのプレイのベストショットを今日・今週・今月の表へ送る（その期間の自分のベストを超えたときだけ書く）
+-- ・OrderedDataStore（PeriodStorePrefix ＋ステージ ID ＋ "_" ＋期間のキー。キーは UserId）。期間が変わると新しい表になる
+-- ============================================================
+
+type PeriodCache = { fetchedAt: number, top: { { userId: number, score: number } }, fetching: boolean }
+
+local periodCaches: { [string]: PeriodCache } = {} -- 表の名前 → 上位
+local periodKnown: { [string]: { [number]: number } } = {} -- 表の名前 → UserId → スコア（このサーバーで分かっているもの）
+local periodLoaded: { [string]: { [number]: boolean } } = {} -- 表の名前 → UserId → 自分の記録を読んだか
+
+-- 期間のキー（日本時間で区切る）。t は os.time()（省略で今）
+function RankingService.periodKey(period: string, t: number?): string?
+	local now = (t or os.time()) + R.TimeZoneOffset
+	local date = os.date("!*t", now)
+	if period == "Day" then
+		return string.format("D%04d%02d%02d", date.year, date.month, date.day)
+	elseif period == "Week" then
+		-- 1970-01-01 は木曜。月曜はじまりの週の通し番号
+		local day = math.floor(now / 86400)
+		return `W{math.floor((day + 3) / 7)}`
+	elseif period == "Month" then
+		return string.format("M%04d%02d", date.year, date.month)
+	end
+	return nil
+end
+
+function RankingService.isPeriod(period: unknown): boolean
+	if period == "All" then
+		return true
+	end
+	for _, p in R.Periods do
+		if p == period then
+			return true
+		end
+	end
+	return false
+end
+
+local function periodStoreName(stageId: string, key: string): string
+	return `{R.PeriodStorePrefix}{stageId}_{key}`
+end
+
+local function noteKnown(name: string, userId: number, score: number)
+	local t = periodKnown[name]
+	if not t then
+		t = {}
+		periodKnown[name] = t
+	end
+	t[userId] = math.max(t[userId] or 0, math.floor(score))
+end
+
+local function refreshPeriod(name: string, count: number)
+	local cache = periodCaches[name]
+	if not cache then
+		cache = { fetchedAt = 0, top = {}, fetching = false }
+		periodCaches[name] = cache
+	end
+	if cache.fetching then
+		while cache.fetching do
+			task.wait(0.1)
+		end
+		return
+	end
+	if cache.fetchedAt > 0 and os.clock() - cache.fetchedAt < R.CacheTime then
+		return
+	end
+	cache.fetching = true
+	local ok, result = pcall(function()
+		local store = DataStoreService:GetOrderedDataStore(name)
+		return store:GetSortedAsync(false, count)
+	end)
+	if ok then
+		local top = {}
+		for _, entry in (result :: DataStorePages):GetCurrentPage() do
+			local userId = tonumber(entry.key)
+			if userId and typeof(entry.value) == "number" then
+				table.insert(top, { userId = userId, score = entry.value })
+			end
+		end
+		cache.top = top
+	else
+		warnOnce(tostring(result))
+	end
+	cache.fetchedAt = os.clock()
+	cache.fetching = false
+end
+
+-- その期間の自分の記録を、セッションで1回だけ読む（ほかのサーバーで出した記録も「あなた」に出すため。待つ）
+local function loadMine(name: string, userId: number)
+	local loaded = periodLoaded[name]
+	if not loaded then
+		loaded = {}
+		periodLoaded[name] = loaded
+	end
+	if loaded[userId] then
+		return
+	end
+	loaded[userId] = true
+	local ok, result = pcall(function()
+		return DataStoreService:GetOrderedDataStore(name):GetAsync(tostring(userId))
+	end)
+	if ok and typeof(result) == "number" then
+		noteKnown(name, userId, result)
+	elseif not ok then
+		warnOnce(tostring(result))
+	end
+end
+
+-- プレイを終えたときに呼ぶ（待たない）。score はそのプレイのベストショット
+function RankingService.submitPlay(player: Player, stageId: string, score: number)
+	if score <= 0 then
+		return
+	end
+	local userId = player.UserId
+	task.spawn(function()
+		for _, period in R.Periods do
+			local key = RankingService.periodKey(period)
+			if key then
+				local name = periodStoreName(stageId, key)
+				loadMine(name, userId)
+				local before = (periodKnown[name] or {})[userId] or 0
+				if score > before then
+					noteKnown(name, userId, score)
+					local ok, err = pcall(function()
+						DataStoreService:GetOrderedDataStore(name):UpdateAsync(tostring(userId), function(old: any)
+							if typeof(old) == "number" and old >= score then
+								return nil -- 書き換えない
+							end
+							return math.floor(score)
+						end)
+					end)
+					if not ok then
+						warnOnce(tostring(err))
+					end
+					local cache = periodCaches[name]
+					if cache then
+						cache.fetchedAt = 0 -- 次の問い合わせで読み直す
+					end
+				end
+			end
+		end
+		local cb = RankingService.onChanged
+		if cb then
+			cb(stageId)
+		end
+	end)
+end
+
+-- スコア表の中身（待つ）。period は "Day" | "Week" | "Month" | "All"
+function RankingService.getBoard(player: Player, stageId: string, period: string, count: number): Types.BoardData
+	local userId = player.UserId
+	if period == "All" then
+		local top = RankingService.getTop(stageId, count)
+		local mine = (knownBests[stageId] or {})[userId]
+		return { stageId = stageId, period = period, entries = top, myScore = mine }
+	end
+	local key = RankingService.periodKey(period)
+	if not key then
+		return { stageId = stageId, period = period, entries = {} }
+	end
+	local name = periodStoreName(stageId, key)
+	refreshPeriod(name, count)
+	loadMine(name, userId)
+	local cache = periodCaches[name]
+	local top = mergeTop(if cache then cache.top else {}, periodKnown[name], count)
+	return { stageId = stageId, period = period, entries = top, myScore = (periodKnown[name] or {})[userId] }
 end
 
 -- 自己ベストを更新したときに呼ぶ（待たない）。順位表を書き換え、ヒストグラムの帯を移す

@@ -55,6 +55,15 @@ export type PublicProfile = {
 	sound: { bgm: number, se: number, muted: boolean }?, -- 保存してある音量（段階 0〜Config.Audio.Levels）
 }
 
+-- フィールドのスコア表（期間別の上位）。userId は名前を出すとき（Config.FieldProps.ScoreBoard.ShowNames）と、自分の行を光らせるために使う
+export type BoardEntry = { score: number, userId: number }
+export type BoardData = {
+	stageId: string,
+	period: string, -- "Day" | "Week" | "Month" | "All"
+	entries: { BoardEntry }, -- スコアの降順（最大 TopCount）
+	myScore: number?, -- その期間の自分のベスト（記録がなければ nil）
+}
+
 -- サーバーが持つプレイヤーごとのセッション
 export type PlayerSession = {
 	state: SessionState,
@@ -118,6 +127,8 @@ export type Remotes = {
 	SelectStage: RemoteEvent,
 	Profile: RemoteEvent,
 	SetSound: RemoteEvent,
+	GetBoard: RemoteFunction,
+	BoardChanged: RemoteEvent,
 }
 
 return {}

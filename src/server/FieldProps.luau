@@ -1,8 +1,8 @@
 --!strict
--- フィールドの小物：スコア表（各ステージの上位 10 位）とショップ（中身は後で決める）
+-- フィールドの小物：スコア表（ステージ別・期間別の上位 10 位）とショップ（中身は後で決める）
 -- ・発射位置の範囲とアリーナの反射壁より外側（Config.FieldProps）に置き、照準と歩く道の邪魔をしない
 -- ・どちらもフィールドの中ほど（Config.FieldProps.Face）へ正面を向ける
--- ・スコア表の文字はサーバーの ScoreBoard が書く（ここでは枠と空の行を作る）。ショップの画面はクライアント（ShopUI）
+-- ・スコア表の中身はクライアント（ScoreBoardUI）が描く（ここでは板を作る）。ショップの画面はクライアント（ShopUI）
 
 local CollectionService = game:GetService("CollectionService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -50,7 +50,7 @@ local function newText(name: string, text: string, color: Color3, parent: Instan
 	return label
 end
 
--- スコア表：支柱2本の上に板。板の正面に SurfaceGui（ステージごとの列 × 10 行）
+-- スコア表：支柱2本の上に板。中身（ステージ・期間のタブと上位 10 行）は各クライアントが板に重ねて描く（ScoreBoardUI）
 local function buildScoreBoard(parent: Instance)
 	local spec = FP.ScoreBoard
 	local model = Instance.new("Model")
@@ -65,54 +65,9 @@ local function buildScoreBoard(parent: Instance)
 	local frame = newPart("Frame", size + Vector3.new(1.2, 1.2, 0), base * CFrame.new(0, centerY, 0.3), spec.FrameColor, model)
 	frame.CanCollide = true
 	local board = newPart("Board", size, base * CFrame.new(0, centerY, 0), spec.BoardColor, model)
+	board.CanQuery = true -- 板に重ねた SurfaceGui のタブを押せるように（押した位置はレイで調べられる。照準のレイは対象を絞っているので当たらない）
 	CollectionService:AddTag(board, Config.Tags.ScoreBoard)
 
-	local gui = Instance.new("SurfaceGui")
-	gui.Name = "Display"
-	gui.Face = Enum.NormalId.Front
-	gui.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
-	gui.PixelsPerStud = spec.PixelsPerStud
-	gui.LightInfluence = 0
-	gui.Parent = board
-
-	local title = newText("Title", "🏆 TOP 10", spec.TitleColor, gui)
-	title.Font = Enum.Font.GothamBlack
-	title.Size = UDim2.fromScale(1, 0.12)
-	title.Position = UDim2.fromScale(0, 0.02)
-
-	local count = #Config.Stages
-	local colW = 0.94 / count
-	local rowH = 0.075
-	for i, stage in Config.Stages do
-		local col = Instance.new("Frame")
-		col.Name = stage.Id
-		col.BackgroundTransparency = 1
-		col.Size = UDim2.fromScale(colW - 0.02, 0.84)
-		col.Position = UDim2.fromScale(0.03 + (i - 1) * colW, 0.15)
-		col.Parent = gui
-		local header = newText("Header", stage.Icon, spec.TextColor, col)
-		header.Size = UDim2.fromScale(1, 0.1)
-		for r = 1, spec.TopCount do
-			local row = Instance.new("Frame")
-			row.Name = `Row{r}`
-			row.BackgroundTransparency = if r % 2 == 0 then 0.92 else 1
-			row.BackgroundColor3 = Color3.new(1, 1, 1)
-			row.BorderSizePixel = 0
-			row.Size = UDim2.fromScale(1, rowH)
-			row.Position = UDim2.fromScale(0, 0.11 + (r - 1) * (rowH + 0.012))
-			row.Parent = col
-			-- ユーザー名は出さない（ユーザー指示）。順位とスコアだけ
-			local rank = newText("Rank", `{r}`, if r <= 3 then spec.TitleColor else spec.TextColor, row)
-			rank.Size = UDim2.fromScale(0.2, 0.9)
-			rank.Position = UDim2.fromScale(0.02, 0.05)
-			rank.TextXAlignment = Enum.TextXAlignment.Left
-			local score = newText("Score", spec.EmptyText, spec.TextColor, row)
-			score.Size = UDim2.fromScale(0.72, 0.85)
-			score.Position = UDim2.fromScale(0.26, 0.075)
-			score.TextXAlignment = Enum.TextXAlignment.Right
-			score.Font = Enum.Font.Code -- 等幅（桁がそろう）
-		end
-	end
 	model.Parent = parent
 end
 

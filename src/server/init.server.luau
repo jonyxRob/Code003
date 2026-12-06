@@ -39,6 +39,13 @@ local function makeRemote(name: string): RemoteEvent
 	return remote
 end
 
+local function makeRemoteFunction(name: string): RemoteFunction
+	local remote = Instance.new("RemoteFunction")
+	remote.Name = name
+	remote.Parent = remoteFolder
+	return remote
+end
+
 local remotes: Types.Remotes = {
 	Start = makeRemote(Config.RemoteNames.Start),
 	Fire = makeRemote(Config.RemoteNames.Fire),
@@ -52,6 +59,8 @@ local remotes: Types.Remotes = {
 	SelectStage = makeRemote(Config.RemoteNames.SelectStage),
 	Profile = makeRemote(Config.RemoteNames.Profile),
 	SetSound = makeRemote(Config.RemoteNames.SetSound),
+	GetBoard = makeRemoteFunction(Config.RemoteNames.GetBoard),
+	BoardChanged = makeRemote(Config.RemoteNames.BoardChanged),
 }
 remoteFolder.Parent = ReplicatedStorage
 
