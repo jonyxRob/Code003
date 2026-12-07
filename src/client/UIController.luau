@@ -1222,8 +1222,9 @@ function UIController.showShotResult(result: Types.ShotResult)
 	local total = num(b.total)
 	local diff = total - num(result.bestBefore)
 	local shotIndex = num(result.shotIndex)
+	-- 「新記録」は、そのプレイの2発目以降で、それまでのベストを超えたときだけ（1発目は比べる相手がないので、必ず isBest になるが出さない）
 	lastShotBest = result.isBest == true and shotIndex >= 2
-	newRow(panel, 1, shotLabel(shotIndex), if result.isBest then `{LABELS.NewBest} {Locale.get("RowNewBest")}` else "", COLORS.Best)
+	newRow(panel, 1, shotLabel(shotIndex), if lastShotBest then `{LABELS.NewBest} {Locale.get("RowNewBest")}` else "", COLORS.Best)
 	newRow(panel, 2, `{LABELS.Destruction} {Locale.get("RowDestruction")}`, formatNumber(num(b.destruction)), COLORS.Text)
 	newRow(panel, 3, `{LABELS.Chain} {Locale.get("RowChain")}`, formatNumber(num(b.chain)), COLORS.Text)
 	newRow(panel, 4, `{LABELS.Physics} {Locale.get("RowPhysics")}`, formatNumber(num(b.physics)), COLORS.Text)
