@@ -22,6 +22,8 @@ local SoundController = require(script.SoundController)
 local UIController = require(script.UIController)
 local ArenaClient = require(script.ArenaClient)
 local ScoreBoardUI = require(script.ScoreBoardUI)
+local StageLighting = require(script.StageLighting)
+local JumpButton = require(script.JumpButton)
 
 local remoteFolder = ReplicatedStorage:WaitForChild("Remotes")
 local startRemote = remoteFolder:WaitForChild(Config.RemoteNames.Start) :: RemoteEvent
@@ -44,6 +46,8 @@ ArenaClient.wait()
 SoundController.init()
 EffectsController.init()
 ScoreBoardUI.init() -- フィールドのスコア表（自分のアリーナの板に描く）
+JumpButton.init() -- スマホのジャンプボタンを真ん中あたりへ
+StageLighting.init() -- ステージごとのライティングの上書き（ステージ3：反射を強める）
 
 local function toSessionState(value: unknown): Types.SessionState?
 	if value == "Idle" then

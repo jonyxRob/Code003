@@ -18,69 +18,17 @@ local Workspace = game:GetService("Workspace")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config"))
 local FieldProps = require(script.Parent.FieldProps)
+local MuseumStage = require(script.Parent.MuseumStage)
 
-type DestructibleKind = "Normal" | "Fragile" | "Explosive" | "HighValue"
+local StageKit = require(script.Parent.StageKit)
 
--- Cylinder は縦置き（軸 Y）、CylinderX / CylinderZ は横置き（軸 X / Z）。どれも size.X が軸方向の長さ、Y・Z が直径
-type ShapeName = "Block" | "Cylinder" | "CylinderX" | "CylinderZ" | "Ball" | "Wedge" -- Wedge：斜面は既定で −Z 側へ下がる（高い面が +Z）
-
-type PartSpec = {
-	name: string,
-	kind: DestructibleKind,
-	shape: ShapeName,
-	size: Vector3,
-	offset: Vector3, -- 建物原点（地面上）からの、パーツ中心の相対位置（建物の向き yaw で回る）
-	weldTo: { string }, -- 溶接先（"Base" は土台）
-	material: Enum.Material?,
-	color: Color3?,
-	transparency: number?,
-	reflectance: number?,
-	minSupports: number?, -- 自分から張った溶接（weldTo）の残りがこの数を下回ったら崩落する（属性 MinSupports）
-	catalogId: string?, -- 図鑑用の ID（属性 CatalogId）。省略時は建物の catalogId
-	baseValue: number?, -- 基本価値（属性 BaseValue）。省略時はタグの既定値
-	attributes: { [string]: any }?,
-	rotY: number?, -- Phase 9：Y 軸回りの回転（度。くさび形の屋根の向きなど）
-}
-
--- 飾り：破壊対象ではない見た目だけのパーツ（当たり判定・クエリ・接触なし、Massless）
-type DecorSpec = {
-	name: string,
-	attachTo: string, -- 破壊対象・重り・"Base" の名前。その子に置いて溶接する
-	shape: ShapeName,
-	size: Vector3,
-	cf: CFrame, -- 建物原点からの相対 CFrame
-	color: Color3,
-	material: Enum.Material?,
-	transparency: number?,
-}
-
--- 重り（破壊対象ではない飾り兼おもり）。attachTo のパーツの子として置き、StageWeld ではない溶接で固定する。
--- 破壊（StageWeld の削除）では外れないので、本体と一緒に倒れ、本体が消えるときに一緒に消える
-type BallastSpec = {
-	name: string,
-	attachTo: string,
-	size: Vector3,
-	offset: Vector3,
-	color: Color3,
-}
-
-type LightSpec = { attachTo: string, color: Color3, range: number, brightness: number }
-
-type BuildingSpec = {
-	id: string, -- BuildingId 属性
-	catalogId: string, -- 破壊対象パーツの既定の CatalogId
-	origin: Vector2, -- 地面上の建物原点 (X, Z)。地面の高さは歩道の上かどうかで決まる
-	yaw: number, -- 建物の向き（度。Y 軸回り）
-	baseSize: Vector3, -- アンカーされた土台（地面の中に埋めて見えなくする）
-	parts: { PartSpec },
-	decor: { DecorSpec },
-	ballast: { BallastSpec },
-	lights: { LightSpec },
-	aura: { string }?, -- これらのパーツに黄金のオーラ（Highlight）を付ける
-	-- 第3弾：建物の中の寸法（大きさ・位置・飾り・明かりの範囲）に掛ける倍率。nil なら Config.WorldScale。
-	-- 車・街灯・信号機などは、キャラクター（身長約5）と並べて実物大になるよう、建物ごとの倍率にする
-	scale: number?,
-}
+type DestructibleKind = StageKit.DestructibleKind
+type ShapeName = StageKit.ShapeName
+type PartSpec = StageKit.PartSpec
+type DecorSpec = StageKit.DecorSpec
+type BallastSpec = StageKit.BallastSpec
+type LightSpec = StageKit.LightSpec
+type BuildingSpec = StageKit.BuildingSpec
 
 -- アイコン（看板・ロゴ）：単位正方形（-0.5〜0.5）の中の線（光る棒をつなぐ）と塗りの四角
 type IconStroke = { points: { Vector2 }, closed: boolean, color: Color3 }
@@ -362,49 +310,9 @@ local ICONS: { [string]: Icon } = {
 -- 建物の組み立て用の部品
 -- ============================================================
 
-local function newBuilding(id: string, catalogId: string, origin: Vector2, baseSize: Vector3, yaw: number?): BuildingSpec
-	return {
-		id = id,
-		catalogId = catalogId,
-		origin = origin,
-		yaw = yaw or 0,
-		baseSize = baseSize,
-		parts = {},
-		decor = {},
-		ballast = {},
-		lights = {},
-		aura = nil,
-		scale = nil,
-	}
-end
-
--- 引数の型を宣言して、テーブルリテラルの "Block" などが ShapeName として推論されるようにする
-local function addPart(b: BuildingSpec, p: PartSpec)
-	table.insert(b.parts, p)
-end
-
-local function addDecor(
-	b: BuildingSpec,
-	attachTo: string,
-	name: string,
-	shape: ShapeName,
-	size: Vector3,
-	cf: CFrame,
-	color: Color3,
-	material: Enum.Material?,
-	transparency: number?
-)
-	table.insert(b.decor, {
-		name = name,
-		attachTo = attachTo,
-		shape = shape,
-		size = size,
-		cf = cf,
-		color = color,
-		material = material,
-		transparency = transparency,
-	})
-end
+local newBuilding = StageKit.newBuilding
+local addPart = StageKit.addPart
+local addDecor = StageKit.addDecor
 
 -- アイコンを光る棒（ネオン）の飾りとして置く。frame の +Z が看板の表（手前）、X が右、Y が上。
 -- scale はアイコンの大きさ（stud）、width は線の太さ、depth は棒の厚み
@@ -1972,7 +1880,7 @@ end
 -- ============================================================
 
 -- 見た目のパーツ。寸法は最終的な stud、cf は足元の中心（地面）からの相対。正面は +Z（発射ライン側）
-type CollectiblePart = { shape: ShapeName, size: Vector3, cf: CFrame, color: Color3, material: Enum.Material? }
+type CollectiblePart = StageKit.CollectiblePart
 
 local COLLECTIBLE_DESIGNS: { [string]: { CollectiblePart } } = {}
 do
@@ -2123,12 +2031,16 @@ do
 	}
 end
 
+for id, design in MuseumStage.designs do
+	COLLECTIBLE_DESIGNS[id] = design
+end
+
 -- 置き場所の候補（ローカル座標。x, z は最終的な stud）。kind は狙い方の種類（ログ・設計の確認用）。
 -- host があれば、そのパーツ（建物 ID ＋パーツ名）の上面に置いて溶接する（建物と一緒に落ちる）。なければ地面に固定する。
 -- ・Corner：反射壁沿いの通路・奥の隅。反射した弾でだけ集まる（属性 NeedsReflection。水色に光る）
 -- ・Inside：建物の中（ガラス・柱・城門を撃ち抜いた先）
 -- ・High：屋根の上（弾は届かない。真下近くで衝撃波を出すと届く）
-type CollectibleSpot = { x: number, z: number, kind: "Corner" | "Inside" | "High", host: { building: string, part: string }? }
+type CollectibleSpot = StageKit.CollectibleSpot
 local COLLECTIBLE_SPOTS: { [string]: { CollectibleSpot } } = {
 	Stage1_Town = {
 		{ x = 110, z = -250, kind = "Corner" },
@@ -2156,6 +2068,7 @@ local COLLECTIBLE_SPOTS: { [string]: { CollectibleSpot } } = {
 		{ x = 80, z = -232, kind = "High", host = { building = "Yagura2", part = "RoofFront" } },
 		{ x = 0, z = -143.5, kind = "High", host = { building = "Castle", part = "Deck" } }, -- 土台の上の床の正面
 	},
+	Stage3_Museum = MuseumStage.spots,
 }
 
 -- ============================================================
@@ -2173,7 +2086,7 @@ local KIND_STYLE: { [DestructibleKind]: { tag: string, color: Color3, material: 
 local ARENA_STYLE = Config.ArenaStyle
 
 -- Phase 9：アリーナと遠景の見た目の種類（寸法・反射壁・発射ラインはどちらも同じ）
-type Theme = "Town" | "Castle"
+type Theme = "Town" | "Castle" | "Museum"
 
 local StageBuilder = {}
 
@@ -2450,8 +2363,9 @@ local function buildField(arena: Instance, theme: Theme)
 	local floor = newPart("FieldFloor", Vector3.new(2 * (fieldHalfW + wt), Config.FloorThickness, depth + wt), CFrame.new(0, floorY - Config.FloorThickness / 2, zMid + wt / 2), arena)
 	floor.Anchored = true
 	local castle = theme == "Castle"
-	floor.Color = if castle then Config.CastleArena.PlazaColor else f.PlazaColor
-	floor.Material = if castle then Config.CastleArena.PlazaMaterial else f.PlazaMaterial
+	local museum = theme == "Museum"
+	floor.Color = if castle then Config.CastleArena.PlazaColor elseif museum then Config.MuseumArena.PlazaColor else f.PlazaColor
+	floor.Material = if castle then Config.CastleArena.PlazaMaterial elseif museum then Config.MuseumArena.PlazaMaterial else f.PlazaMaterial
 
 	local function invisibleBarrier(name: string, size: Vector3, center: Vector3)
 		local part = newPart(name, size, CFrame.new(center), arena)
@@ -2465,8 +2379,8 @@ local function buildField(arena: Instance, theme: Theme)
 		local part = newPart(name, size, CFrame.new(center), arena)
 		part.Anchored = true
 		part.CanQuery = false
-		part.Color = if castle then Config.CastleArena.EdgeWallColor else s.WallColor
-		part.Material = if castle then Config.CastleArena.EdgeWallMaterial else s.WallMaterial
+		part.Color = if castle then Config.CastleArena.EdgeWallColor elseif museum then Config.MuseumArena.EdgeWallColor else s.WallColor
+		part.Material = if castle then Config.CastleArena.EdgeWallMaterial elseif museum then Config.MuseumArena.EdgeWallMaterial else s.WallMaterial
 	end
 	local barrierY = floorY + f.BarrierHeight / 2
 	local edgeY = floorY + f.EdgeWallHeight / 2
@@ -2560,11 +2474,63 @@ local function buildCastleGrounds(arena: Instance)
 	end
 end
 
+-- 第3弾 Phase A：美術館の床：中央の赤い絨毯（発射ラインから塔の入口へ。金の縁取り）と、その両脇の鏡面タイルの帯
+local function buildMuseumGrounds(arena: Instance)
+	local M = Config.MuseumArena
+	local t = ARENA_STYLE.MarkingThickness
+	local floorY = Config.FloorTopY
+	local zFrom = Config.LaunchLineZ + Config.ArenaRearMargin
+	local zTo = Config.BackWallZ
+	local length = zFrom - zTo
+	local zMid = (zFrom + zTo) / 2
+	for _, side in { -1, 1 } do
+		local x = side * (M.CarpetWidth / 2 + M.MirrorWidth / 2)
+		local mirror = newArenaDecor("MirrorTiles", Vector3.new(M.MirrorWidth, t, length), CFrame.new(x, floorY + t / 2, zMid), M.MirrorColor, Enum.Material.SmoothPlastic, arena)
+		mirror.Reflectance = M.MirrorReflectance
+		-- タイルの目地（細い白線）
+		local joints = math.floor(length / 20)
+		for i = 1, joints - 1 do
+			newArenaDecor("MirrorJoint", Vector3.new(M.MirrorWidth, t * 1.2, 0.3), CFrame.new(x, floorY + t * 0.6, zFrom - i * 20), Color3.fromRGB(235, 240, 245), Enum.Material.SmoothPlastic, arena)
+		end
+	end
+	local carpetLength = zFrom - M.CarpetEndZ
+	local carpetMid = (zFrom + M.CarpetEndZ) / 2
+	newArenaDecor("Carpet", Vector3.new(M.CarpetWidth, t * 1.5, carpetLength), CFrame.new(0, floorY + t * 0.75, carpetMid), M.CarpetColor, M.CarpetMaterial, arena)
+	for _, side in { -1, 1 } do
+		newArenaDecor("CarpetTrim", Vector3.new(M.TrimWidth, t * 1.7, carpetLength), CFrame.new(side * (M.CarpetWidth / 2 - M.TrimWidth / 2 - 0.4), floorY + t * 0.85, carpetMid), M.TrimColor, Enum.Material.Neon, arena)
+	end
+end
+
+-- 美術館の反射壁の見た目：ガラスの壁に、アルミのフレーム（上下の桟と縦の支柱）と発光ライン。
+-- center は壁の中心線（X, Z）、axis は壁が伸びる向き
+local function decorateMuseumWall(name: string, center: Vector3, axis: Vector3, length: number, parent: Instance)
+	local M = Config.MuseumArena
+	local wt = Config.WallThickness
+	local floorY = Config.FloorTopY
+	local normal = Vector3.new(-axis.Z, 0, axis.X)
+	local basis = CFrame.fromMatrix(Vector3.zero, axis, Vector3.yAxis, normal)
+	local function at(offset: Vector3): CFrame
+		return CFrame.new(center) * basis * CFrame.new(offset)
+	end
+	local fw = M.FrameWidth
+	local depth = wt + M.FrameDepth * 2 -- ガラス（壁の厚み）より前後に飛び出させて段差をつける
+	newArenaDecor(`{name}_FrameBottom`, Vector3.new(length, fw * 2, depth), at(Vector3.new(0, floorY + fw, 0)), M.FrameColor, Enum.Material.Metal, parent)
+	newArenaDecor(`{name}_FrameTop`, Vector3.new(length, fw, depth), at(Vector3.new(0, floorY + Config.WallHeight - fw / 2, 0)), M.FrameColor, Enum.Material.Metal, parent)
+	local posts = math.floor(length / M.FrameSpacing)
+	for i = 0, posts do
+		local x = -length / 2 + i * (length / math.max(1, posts))
+		newArenaDecor(`{name}_Post`, Vector3.new(fw, Config.WallHeight, depth), at(Vector3.new(x, floorY + Config.WallHeight / 2, 0)), M.FrameColor, Enum.Material.Metal, parent)
+	end
+	newArenaDecor(`{name}_Line`, Vector3.new(length, 0.6, depth + 0.1), at(Vector3.new(0, floorY + Config.WallHeight - fw - 0.5, 0)), M.LineColor, Enum.Material.Neon, parent)
+end
+
 local function buildArena(theme: Theme): Model
 	local arena = newPersistentContainer("Arena")
 	local s = ARENA_STYLE
 	local castle = theme == "Castle"
+	local museum = theme == "Museum"
 	local C = Config.CastleArena
+	local M = Config.MuseumArena
 
 	local halfW = Config.ArenaHalfWidth
 	local wt = Config.WallThickness
@@ -2581,11 +2547,13 @@ local function buildArena(theme: Theme): Model
 		arena
 	)
 	floor.Anchored = true
-	floor.Color = if castle then C.FloorColor else s.FloorColor
-	floor.Material = if castle then C.FloorMaterial else s.FloorMaterial
+	floor.Color = if castle then C.FloorColor elseif museum then M.FloorColor else s.FloorColor
+	floor.Material = if castle then C.FloorMaterial elseif museum then M.FloorMaterial else s.FloorMaterial
 
 	if castle then
 		buildCastleGrounds(arena)
+	elseif museum then
+		buildMuseumGrounds(arena)
 	else
 		buildRoads(arena)
 	end
@@ -2609,6 +2577,15 @@ local function buildArena(theme: Theme): Model
 			-- 城：反射の判定の壁は見えなくし、塀（見た目だけ）を重ねる
 			wall.Transparency = 1
 			decorateCastleWall(wallName, Vector3.new(side * (halfW + wt / 2), 0, sideMid), Vector3.zAxis, sideLength, arena)
+			continue
+		end
+		if museum then
+			-- 美術館：全面ガラス（反射の判定はこのパーツ）にアルミのフレームを重ねる
+			wall.Color = M.GlassColor
+			wall.Material = Enum.Material.Glass
+			wall.Transparency = M.GlassTransparency
+			wall.Reflectance = M.GlassReflectance
+			decorateMuseumWall(wallName, Vector3.new(side * (halfW + wt / 2), 0, sideMid), Vector3.zAxis, sideLength, arena)
 			continue
 		end
 		-- 壁のパーツ（反射の判定）は透けるガラスにし、下にコンクリートの腰壁（見た目だけ）を重ねる
@@ -2651,6 +2628,12 @@ local function buildArena(theme: Theme): Model
 	if castle then
 		backWall.Transparency = 1
 		decorateCastleWall("BackWall", Vector3.new(0, 0, Config.BackWallZ - wt / 2), Vector3.xAxis, 2 * (halfW + wt), arena)
+	elseif museum then
+		backWall.Color = M.GlassColor
+		backWall.Material = Enum.Material.Glass
+		backWall.Transparency = M.GlassTransparency
+		backWall.Reflectance = M.GlassReflectance
+		decorateMuseumWall("BackWall", Vector3.new(0, 0, Config.BackWallZ - wt / 2), Vector3.xAxis, 2 * (halfW + wt), arena)
 	else
 		backWall.Color = s.WallGlassColor
 		backWall.Material = Enum.Material.Glass
@@ -2688,7 +2671,7 @@ local function buildArena(theme: Theme): Model
 	marker.CanQuery = false
 	marker.CanTouch = false
 	marker.Material = Enum.Material.Neon
-	marker.Color = if castle then C.LaunchLineColor else s.LaunchLineColor
+	marker.Color = if castle then C.LaunchLineColor elseif museum then M.LaunchLineColor else s.LaunchLineColor
 
 	return arena
 end
@@ -2766,7 +2749,7 @@ local function buildBuilding(spec: BuildingSpec, town: Model, groundAt: (x: numb
 	for _, p in spec.parts do
 		assert(byName[p.name] == nil, `StageBuilder: duplicate part '{p.name}' in '{spec.id}'`)
 		local style = KIND_STYLE[p.kind]
-		local cf = originCf * CFrame.new(p.offset * k) * CFrame.Angles(0, math.rad(p.rotY or 0), 0) * shapeRotation(p.shape)
+		local cf = originCf * CFrame.new(p.offset * k) * CFrame.Angles(0, math.rad(p.rotY or 0), 0) * CFrame.Angles(math.rad(if p.tilt then p.tilt.X else 0), 0, math.rad(if p.tilt then p.tilt.Z else 0)) * shapeRotation(p.shape)
 		local size = p.size * k
 		local part = newPart(p.name, size, cf, model)
 		part.Shape = partTypeOf(p.shape)
@@ -2993,6 +2976,57 @@ local function buildCastleFarScenery(decor: SceneryDecor, centerZ: number, water
 	end
 end
 
+-- 第3弾 Phase A：美術館の遠景の白い吊り橋（海をまたぐ。見た目だけ）
+local function buildMuseumBridge(decor: SceneryDecor, centerZ: number, waterY: number)
+	local B = Config.MuseumArena.Bridge
+	local z = centerZ + B.Z
+	local deckY = waterY + B.DeckHeight
+	decor("BridgeDeck", Vector3.new(B.DeckLength, 4, B.DeckWidth), CFrame.new(0, deckY, z), B.Color, Enum.Material.Concrete, false)
+	decor("BridgeRoad", Vector3.new(B.DeckLength, 0.4, B.DeckWidth - 8), CFrame.new(0, deckY + 2.1, z), Color3.fromRGB(70, 74, 82), Enum.Material.Asphalt, false)
+	local half = B.DeckLength / 2
+	local n = math.floor(half / B.PierSpacing)
+	for i = -n, n do
+		if math.abs(i * B.PierSpacing) ~= B.TowerX then
+			decor(`BridgePier{i}`, Vector3.new(6, B.DeckHeight + 6, 6), CFrame.new(i * B.PierSpacing, waterY + (B.DeckHeight - 4) / 2 - 1, z), B.Color, Enum.Material.Concrete, false)
+		end
+	end
+	local topY = deckY + B.TowerHeight
+	local function cable(name: string, a: Vector3, b: Vector3)
+		local mid = (a + b) / 2
+		local d = (b - a).Magnitude
+		decor(name, Vector3.new(1.4, 1.4, d + 0.4), CFrame.lookAt(mid, b), B.CableColor, Enum.Material.Metal, false)
+	end
+	for _, sx in { -1, 1 } do
+		local tx = sx * B.TowerX
+		for _, dz in { -1, 1 } do
+			decor(`BridgeTower{sx}_{dz}`, Vector3.new(7, B.TowerHeight + 4, 7), CFrame.new(tx, deckY + B.TowerHeight / 2, z + dz * (B.DeckWidth / 2 - 2)), B.Color, Enum.Material.Concrete, false)
+		end
+		decor(`BridgeTowerBeam{sx}`, Vector3.new(7, 6, B.DeckWidth), CFrame.new(tx, topY - 20, z), B.Color, Enum.Material.Concrete, false)
+		decor(`BridgeTowerTop{sx}`, Vector3.new(8, 6, B.DeckWidth - 2), CFrame.new(tx, topY, z), B.Color, Enum.Material.Concrete, false)
+	end
+	-- 主ケーブルとハンガー：塔の先端から中央へ放物線に垂れ、外側は甲板の端へ下りる
+	local segs = B.CableSegments
+	local function sag(x: number): number
+		local u = x / B.TowerX -- 中央 0、塔 ±1
+		return deckY + 10 + (topY - deckY - 10) * u * u
+	end
+	for _, dz in { -1, 1 } do
+		local cz = z + dz * (B.DeckWidth / 2 - 2)
+		for i = 0, segs - 1 do
+			local x1 = -B.TowerX + (2 * B.TowerX) * i / segs
+			local x2 = -B.TowerX + (2 * B.TowerX) * (i + 1) / segs
+			cable(`BridgeCable{dz}_{i}`, Vector3.new(x1, sag(x1), cz), Vector3.new(x2, sag(x2), cz))
+			if i > 0 then
+				local h = sag(x1) - deckY - 2
+				decor(`BridgeHanger{dz}_{i}`, Vector3.new(0.5, h, 0.5), CFrame.new(x1, deckY + 2 + h / 2, cz), B.CableColor, Enum.Material.Metal, false)
+			end
+		end
+		for _, sx in { -1, 1 } do
+			cable(`BridgeBack{dz}_{sx}`, Vector3.new(sx * B.TowerX, topY, cz), Vector3.new(sx * (half - 10), deckY + 2, cz))
+		end
+	end
+end
+
 local function buildScenery(theme: Theme): Model
 	local S = Config.Scenery
 	local CS = Config.CastleScenery
@@ -3163,6 +3197,10 @@ local function buildScenery(theme: Theme): Model
 		end
 	end
 
+	if theme == "Museum" then
+		buildMuseumBridge(decor, centerZ, waterY)
+	end
+
 	-- 遠くの山並み（大きな球を水面の下に半分沈める）
 	local maxMountain = 0
 	for _, m in S.Mountains do
@@ -3204,6 +3242,13 @@ local STAGE_RECIPES: { [string]: StageRecipe } = {
 		layout = buildCastleLayout,
 		groundAt = function(_x: number, _z: number): number
 			return Config.FloorTopY -- 歩道がないので、どこも床の上面
+		end,
+	},
+	Stage3_Museum = {
+		theme = "Museum",
+		layout = MuseumStage.layout,
+		groundAt = function(_x: number, _z: number): number
+			return Config.FloorTopY
 		end,
 	},
 }

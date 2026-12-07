@@ -11,6 +11,7 @@
 -- Phase 7：視点の計算はすべて自分のアリーナのローカル座標で行い、最後に原点（ArenaOrigin）を足してワールド座標にする
 
 local CollectionService = game:GetService("CollectionService")
+local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
@@ -146,8 +147,15 @@ end
 local function aimCFrame(): CFrame
 	local c = Config.Camera
 	local x = getAim()
-	local eye = Vector3.new(x * c.AimFollowX, Config.FloorTopY + c.AimHeight, Config.LaunchLineZ + c.AimBack)
-	return CFrame.lookAt(eye, Vector3.new(x * c.AimFollowX * 0.5, Config.FloorTopY, c.AimLookZ))
+	-- ステージごとの上書き（Config.StageCamera）
+	local stageId = Players.LocalPlayer:GetAttribute("StageId")
+	local o = if typeof(stageId) == "string" then Config.StageCamera[stageId] else nil
+	local height = if o and o.AimHeight then o.AimHeight else c.AimHeight
+	local back = if o and o.AimBack then o.AimBack else c.AimBack
+	local lookZ = if o and o.AimLookZ then o.AimLookZ else c.AimLookZ
+	local lookY = if o and o.AimLookY then o.AimLookY else Config.FloorTopY
+	local eye = Vector3.new(x * c.AimFollowX, Config.FloorTopY + height, Config.LaunchLineZ + back)
+	return CFrame.lookAt(eye, Vector3.new(x * c.AimFollowX * 0.5, lookY, lookZ))
 end
 
 -- フィールド：キャラクターの後ろ上空。注視点は街の手前に固定して、街が画面の上側に入るようにする

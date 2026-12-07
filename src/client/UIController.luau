@@ -1270,6 +1270,15 @@ function UIController.showPlayResult(result: Types.PlayResult)
 		newRow(panel, 92, `{UI.StageSelect.CatalogIcon} {Locale.get("RowCatalogNew")}`, `+{newFinds}`, if newFinds > 0 then COLORS.Plus else COLORS.Text)
 		-- 獲得コイン（ベストショットの 1/1000。Config.Data.ScorePerCoin）
 		newRow(panel, 93, `{UI.StageSelect.CoinIcon} {Locale.get("RowCoins")}`, `+{formatNumber(num(result.coinsEarned))}`, COLORS.Best)
+		-- このプレイで新しく解放されたステージ（ステージのアイコンを並べる）
+		local unlocked = result.newUnlockedStages
+		if typeof(unlocked) == "table" and #unlocked > 0 then
+			local icons: { string } = {}
+			for _, id in unlocked do
+				table.insert(icons, StageUI.stageIcon(id))
+			end
+			newRow(panel, 94, `{UI.StageSelect.UnlockIcon} {Locale.get("RowNewUnlock")}`, table.concat(icons, " "), COLORS.Plus)
+		end
 	else
 		finalRankLabel = nil
 	end

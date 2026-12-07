@@ -22,6 +22,7 @@ local Config = require(Shared:WaitForChild("Config"))
 
 local SoundController = require(script.Parent.SoundController)
 local ArenaClient = require(script.Parent.ArenaClient)
+local BulletStyle = require(script.Parent.BulletStyle)
 
 local FX = Config.Effects
 local ATTR = Config.Attributes
@@ -202,7 +203,10 @@ end
 
 -- 表示用の弾に、光の尾・火花・光を付ける
 function EffectsController.decorateBullet(ball: BasePart)
-	local spec = FX.Bullet
+	-- ステージ3の弾（プラズマ・コア球）は、色・尾・火花を変える。コアとリングは BulletStyle が付ける
+	local plasma = BulletStyle.current() == "Plasma"
+	BulletStyle.apply(ball)
+	local spec = if plasma then FX.PlasmaBullet else FX.Bullet
 	local half = spec.TrailWidth / 2
 	local a0 = Instance.new("Attachment")
 	a0.Position = Vector3.new(0, half, 0)
@@ -235,11 +239,13 @@ function EffectsController.decorateBullet(ball: BasePart)
 	sparks.LightEmission = 1
 	sparks.Parent = center
 
-	local light = Instance.new("PointLight")
-	light.Color = spec.LightColor
-	light.Range = spec.LightRange
-	light.Brightness = spec.LightBrightness
-	light.Parent = ball
+	if not plasma then -- プラズマ球の光は BulletStyle が付ける
+		local light = Instance.new("PointLight")
+		light.Color = spec.LightColor
+		light.Range = spec.LightRange
+		light.Brightness = spec.LightBrightness
+		light.Parent = ball
+	end
 end
 
 -- 発射台（スリングショット）の発射：支柱の間の白い閃光・前へ飛ぶ空気の筋・土ぼこり

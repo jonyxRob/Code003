@@ -49,7 +49,8 @@ export type UnlockRequirement = { StageId: string, MinScore: number } -- 指定�
 export type StageDef = {
 	Id: string,
 	Icon: string,
-	Launcher: string, -- 発射台の見た目（性能はすべて同じ）
+	Launcher: string, -- 発射台の見た目（性能はすべて同じ）："Slingshot" | "Cannon" | "Catapult"
+	BulletStyle: string?, -- 弾の見た目（クライアントのみ。物理は同じ）："Plasma" など。省略で標準の鉄球
 	UnlockRequirements: { UnlockRequirement },
 }
 export type UnlockProgress = { stageId: string, score: number, minScore: number, met: boolean }

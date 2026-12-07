@@ -3,6 +3,8 @@
 -- 解放条件は Config.Stages[].UnlockRequirements（{ StageId, MinScore } の配列）に書く。すべて満たせば解放。
 -- 条件が空のステージは最初から解放。新しいステージは Config.Stages に足して条件を書くだけで自動的に対応する。
 
+local RunService = game:GetService("RunService")
+
 local Config = require(script.Parent.Config)
 local Types = require(script.Parent.Types)
 
@@ -38,6 +40,9 @@ function StageUnlock.isUnlocked(stageId: string, bestScores: { [string]: number 
 	local def = StageUnlock.getDef(stageId, stages)
 	if not def then
 		return false
+	end
+	if stages == nil and Config.DebugUnlockAllStages and RunService:IsStudio() then
+		return true -- デバッグ：Studio のときだけ全ステージを解放
 	end
 	for _, p in StageUnlock.progress(stageId, bestScores, stages) do
 		if not p.met then

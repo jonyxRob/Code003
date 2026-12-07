@@ -17,6 +17,7 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config"))
 local Types = require(Shared:WaitForChild("Types"))
 local Reflection = require(Shared:WaitForChild("Reflection"))
+local BulletStyle = require(script.Parent.BulletStyle)
 
 local Locale = require(script.Parent.Locale)
 local ArenaClient = require(script.Parent.ArenaClient)
@@ -71,15 +72,29 @@ type CannonParts = {
 }
 local cannon: CannonParts? = nil
 
--- 現在のステージの発射台が大砲か（サーバーがプレイヤーの属性 StageId で知らせる）
-local function isCannonStage(): boolean
+-- 第3弾 Phase A：ステージ3のリニア電磁カタパルト（見た目だけ。レールの壁・上のレール・底板・青白く光るリング状のコイル）
+local CATAPULT = C.Catapult
+type CatapultParts = {
+	plate: Part,
+	walls: { Part },
+	rails: { Part },
+	coils: { { part: Part, ring: number, angle: number } },
+}
+local catapult: CatapultParts? = nil
+
+-- 現在のステージの発射台の種類（サーバーがプレイヤーの属性 StageId で知らせる）："Slingshot" | "Cannon" | "Catapult"
+local function launcherKind(): string
 	local stageId = Players.LocalPlayer:GetAttribute("StageId")
 	for _, stage in Config.Stages do
 		if stage.Id == stageId then
-			return stage.Launcher == "Cannon"
+			return stage.Launcher
 		end
 	end
-	return false
+	return "Slingshot"
+end
+
+local function isCannonStage(): boolean
+	return launcherKind() == "Cannon"
 end
 
 -- ============================================================
@@ -136,6 +151,28 @@ local function createModel()
 		cheeks = cheeks,
 		wheels = wheels,
 		axle = newPart("CannonAxle", Enum.PartType.Cylinder, Vector3.one, CANNON.IronColor, Enum.Material.Metal, f),
+	}
+
+	-- リニア電磁カタパルト：底板・両脇の壁と上のレール・青白く光るリング状のコイル（棒を円に並べる）
+	local walls: { Part } = {}
+	local rails: { Part } = {}
+	for i = 1, 2 do
+		table.insert(walls, newPart(`CatapultWall{i}`, Enum.PartType.Block, Vector3.one, CATAPULT.DarkColor, Enum.Material.Metal, f))
+		table.insert(rails, newPart(`CatapultRail{i}`, Enum.PartType.Block, Vector3.one, CATAPULT.MetalColor, Enum.Material.Metal, f))
+	end
+	local coils: { { part: Part, ring: number, angle: number } } = {}
+	for ring = 1, CATAPULT.CoilCount do
+		for k = 0, CATAPULT.CoilSegments - 1 do
+			local seg = newPart(`CatapultCoil{ring}_{k}`, Enum.PartType.Block, Vector3.one, CATAPULT.CoilColor, Enum.Material.Neon, f)
+			seg.CastShadow = false
+			table.insert(coils, { part = seg, ring = ring, angle = k / CATAPULT.CoilSegments * 2 * math.pi })
+		end
+	end
+	catapult = {
+		plate = newPart("CatapultPlate", Enum.PartType.Block, Vector3.one, CATAPULT.DarkColor, Enum.Material.Metal, f),
+		walls = walls,
+		rails = rails,
+		coils = coils,
 	}
 
 	-- 発射前の玉：発射位置に置く
@@ -326,17 +363,75 @@ local function placeCannon(c: CannonParts, pose: Pose)
 	c.axle.CFrame = CFrame.lookAt(ap, ap + right) * CFrame.Angles(0, math.rad(90), 0)
 end
 
+local function catapultPartList(c: CatapultParts): { Part }
+	local list: { Part } = { c.plate }
+	for _, group in { c.walls, c.rails } do
+		for _, part in group do
+			table.insert(list, part)
+		end
+	end
+	for _, seg in c.coils do
+		table.insert(list, seg.part)
+	end
+	return list
+end
+
+-- カタパルト：玉は両脇のレールの間を、リング状のコイルをくぐって前へ飛ぶ
+local function placeCatapult(c: CatapultParts, pose: Pose)
+	local dir = pose.dir
+	local launch = pose.launch
+	local floorY = Config.FloorTopY
+	local coilRadius = ballRadius() + CATAPULT.CoilExtra
+	local railOffset = coilRadius + CATAPULT.RailGap + CATAPULT.RailWidth / 2
+	local length = CATAPULT.RailLength
+	local center = launch + dir * (length / 2 - CATAPULT.RailBehind)
+	local flat = Vector3.new(center.X, floorY, center.Z)
+	local frame = CFrame.lookAt(flat, flat + dir)
+	c.plate.Size = Vector3.new(2 * railOffset + CATAPULT.RailWidth, CATAPULT.PlateHeight, length)
+	c.plate.CFrame = frame * CFrame.new(0, CATAPULT.PlateHeight / 2, 0)
+	local wallHeight = launch.Y - floorY
+	for i = 1, 2 do
+		local side = if i == 1 then -1 else 1
+		local wall = c.walls[i]
+		wall.Size = Vector3.new(CATAPULT.PillarWidth, wallHeight, length * 0.92)
+		wall.CFrame = frame * CFrame.new(side * railOffset, wallHeight / 2, 0)
+		local rail = c.rails[i]
+		rail.Size = Vector3.new(CATAPULT.RailWidth, CATAPULT.RailWidth, length)
+		rail.CFrame = frame * CFrame.new(side * railOffset, wallHeight + CATAPULT.RailWidth / 2, 0)
+	end
+	-- コイル：玉の前方に等間隔。軸は発射方向。床より下に出る棒は隠す
+	local segLength = 2 * math.pi * coilRadius / CATAPULT.CoilSegments * 1.1
+	for _, seg in c.coils do
+		local ringCenter = launch + dir * (CATAPULT.CoilFirstAhead + (seg.ring - 1) * CATAPULT.CoilSpacing)
+		local cf = CFrame.lookAt(ringCenter, ringCenter + dir) * CFrame.Angles(0, 0, seg.angle) * CFrame.new(0, coilRadius, 0)
+		seg.part.Size = Vector3.new(segLength, CATAPULT.CoilThickness, CATAPULT.CoilThickness)
+		seg.part.CFrame = cf
+		local below = cf.Position.Y < floorY + 0.4
+		seg.part.Transparency = if below then 1 else 0
+	end
+end
+
 local function placeModel(pose: Pose)
-	-- Phase 9：城のステージは大砲（スリングショットは隠す）
+	-- 発射台の種類：スリングショット（町）・大砲（城）・カタパルト（美術館）。使わないものは隠す
+	local kind = launcherKind()
 	local c = cannon
 	if c then
-		local useCannon = isCannonStage()
-		setVisible(slingshotParts(), not useCannon)
+		local useCannon = kind == "Cannon"
 		setVisible(cannonPartList(c), useCannon)
 		if useCannon then
 			placeCannon(c, pose)
 		end
 	end
+	local cat = catapult
+	if cat then
+		local useCatapult = kind == "Catapult"
+		if useCatapult then
+			placeCatapult(cat, pose)
+		else
+			setVisible(catapultPartList(cat), false)
+		end
+	end
+	setVisible(slingshotParts(), kind ~= "Cannon" and kind ~= "Catapult")
 
 	local dir = pose.dir
 	local launch = pose.launch
@@ -398,6 +493,7 @@ local function placeModel(pose: Pose)
 	end
 	local ball = ballPreview
 	if ball then
+		BulletStyle.apply(ball)
 		ball.CFrame = CFrame.new(launch)
 		-- 発射前（照準中）だけ玉を見せる。発射後はサーバーの弾の表示（ShownBullet）が玉になる
 		ball.Transparency = if state == "Aiming" then 0 else 1
@@ -667,6 +763,8 @@ function LauncherController.getMuzzle(): (Vector3, Vector3)
 	local pose = currentPose()
 	if isCannonStage() then
 		return pose.launch + pose.dir * CANNON.MouthAhead, pose.dir -- 大砲は砲口
+	elseif launcherKind() == "Catapult" then
+		return pose.launch + pose.dir * CATAPULT.CoilFirstAhead, pose.dir -- カタパルトは最初のコイル
 	end
 	return pose.launch + pose.dir * C.ForkAhead, pose.dir
 end

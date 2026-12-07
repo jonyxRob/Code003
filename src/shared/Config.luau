@@ -21,9 +21,22 @@ local BULLET_HOVER_GAP = 0.5 -- 弾の下端と床の隙間（床との摩擦・
 
 local Types = require(script.Parent.Types)
 
+local UNLOCK_SCORE = 500000 -- 次のステージの解放に必要なスコア（前のステージそれぞれのベスト）
+
 local STAGES: { Types.StageDef } = {
 	{ Id = "Stage1_Town", Icon = "🏢", Launcher = "Slingshot", UnlockRequirements = {} },
 	{ Id = "Stage2_Castle", Icon = "🏯", Launcher = "Cannon", UnlockRequirements = {} },
+	-- 第3弾 Phase A：精密ガラス美術館。町と城の両方でスコア UNLOCK_SCORE 以上を出すと解放される
+	{
+		Id = "Stage3_Museum",
+		Icon = "🗼",
+		Launcher = "Catapult",
+		BulletStyle = "Plasma",
+		UnlockRequirements = {
+			{ StageId = "Stage1_Town", MinScore = UNLOCK_SCORE },
+			{ StageId = "Stage2_Castle", MinScore = UNLOCK_SCORE },
+		},
+	},
 }
 
 local Config = {
@@ -52,7 +65,7 @@ local Config = {
 	-- 例（Phase A 以降）：{ { StageId = "Stage1_Town", MinScore = UnlockScore }, { StageId = "Stage2_Castle", MinScore = UnlockScore } }
 	-- Launcher：発射台の見た目（性能はすべて同じ）
 	Stages = STAGES, -- 定義は上の STAGES（型 Types.StageDef）
-	UnlockScore = 500000, -- 次のステージを解放するのに必要な自己ベスト（Vo3.3）
+	UnlockScore = UNLOCK_SCORE, -- 次のステージを解放するのに必要な自己ベスト（Vo3.3）
 	DefaultStage = "Stage1_Town",
 	StageSelectCooldown = 1.0, -- ステージ切り替え（アリーナの作り直し）を受け付ける最短間隔（秒）
 
@@ -114,6 +127,14 @@ local Config = {
 		{ Id = "Koban", Stage = "Stage2_Castle" },
 		{ Id = "Sensu", Stage = "Stage2_Castle" },
 		{ Id = "Shuriken", Stage = "Stage2_Castle" },
+		{ Id = "Moai", Stage = "Stage3_Museum" },
+		{ Id = "GoldenApple", Stage = "Stage3_Museum" },
+		{ Id = "GlassSlipper", Stage = "Stage3_Museum" },
+		{ Id = "AncientVase", Stage = "Stage3_Museum" },
+		{ Id = "CrystalSkull", Stage = "Stage3_Museum" },
+		{ Id = "RoyalTiara", Stage = "Stage3_Museum" },
+		{ Id = "Meteorite", Stage = "Stage3_Museum" },
+		{ Id = "PaintingFrame", Stage = "Stage3_Museum" },
 	},
 	-- 図鑑の収集物。スコア・連鎖・弾や破片の動きには一切関わらない（置き場所を抽選してもランキングが公平なまま）。
 	-- 集まるのは、弾が直接触れたときと、衝撃波（ShockwaveRadius 以内）を受けたときだけ。爆発・破片・崩落では集まらない。
@@ -155,6 +176,46 @@ local Config = {
 		PlazaMaterial = Enum.Material.Pebble,
 		EdgeWallColor = Color3.fromRGB(128, 122, 110),
 		EdgeWallMaterial = Enum.Material.Slate,
+	},
+	-- 第3弾 Phase A：ステージ3「精密ガラス美術館」のアリーナの見た目（寸法・反射壁・発射ラインは町と同じ）
+	MuseumArena = {
+		FloorColor = Color3.fromRGB(236, 237, 241), -- 白い大理石の床
+		FloorMaterial = Enum.Material.Marble,
+		MirrorColor = Color3.fromRGB(48, 70, 92), -- 鏡面タイルの帯（絨毯の両脇。反射させて光らせる）
+		MirrorReflectance = 0.55,
+		MirrorWidth = 26,
+		CarpetColor = Color3.fromRGB(172, 24, 42), -- 発射ラインから塔の入口へ続く赤い絨毯
+		CarpetMaterial = Enum.Material.Fabric,
+		CarpetWidth = 24,
+		TrimColor = Color3.fromRGB(255, 205, 70), -- 絨毯の縁の金線
+		TrimWidth = 1.2,
+		CarpetEndZ = -166, -- 絨毯の奥の端（塔の入口の手前）
+		FrameColor = Color3.fromRGB(45, 50, 58), -- 枠：空とのコントラストが出る濃いチャコールグレーの金属
+		FrameWidth = 1.8,
+		FrameDepth = 1.2, -- 枠がガラス面（壁の厚み）より前後へ飛び出す量（段差）
+		FrameSpacing = 20,
+		GlassColor = Color3.fromRGB(220, 230, 235), -- 空の青と被らない白に近い薄グレー
+		GlassTransparency = 0.7,
+		GlassReflectance = 0.3,
+		LineColor = Color3.fromRGB(110, 235, 255), -- 壁の上端の発光ライン
+		LaunchLineColor = Color3.fromRGB(110, 235, 255),
+		PlazaColor = Color3.fromRGB(222, 224, 230),
+		PlazaMaterial = Enum.Material.Marble,
+		EdgeWallColor = Color3.fromRGB(205, 210, 218),
+		EdgeWallMaterial = Enum.Material.Metal,
+		-- 遠景：海辺（町の遠景を使う）に白い吊り橋を足す。位置は中心（アリーナの中心）からの相対 Z
+		Bridge = {
+			Z = -500,
+			DeckLength = 1900,
+			DeckWidth = 30,
+			DeckHeight = 26, -- 水面から甲板までの高さ
+			TowerX = 340,
+			TowerHeight = 190, -- 甲板から塔の先端まで
+			Color = Color3.fromRGB(245, 247, 250),
+			CableColor = Color3.fromRGB(235, 238, 244),
+			CableSegments = 24,
+			PierSpacing = 190,
+		},
 	},
 	-- Phase 9：ステージ2の遠景（水堀・桜と松・雪化粧の富士山風の山）。すべて見た目だけ
 	CastleScenery = {
@@ -211,6 +272,26 @@ local Config = {
 	BulletVisualScale = 1.0, -- クライアントが描く弾の直径（コア直径に対する比。見た目と判定の大きさを一致させる）
 	BulletVisualColor = Color3.fromRGB(48, 48, 56), -- 発射台の玉（黒い鉄球）
 	BulletVisualMaterial = Enum.Material.Metal,
+	-- 第3弾 Phase A：ステージ3の弾「プラズマ・コア球」（クライアントの見た目だけ。半径・物理・判定は鉄球と同じ）
+	-- 水色に光るネオンのコアに、細い黒い金属のリングを違う角度で交差させて回す
+	PlasmaBullet = {
+		CoreColor = Color3.fromRGB(90, 230, 255),
+		CoreMaterial = Enum.Material.Neon,
+		LightColor = Color3.fromRGB(120, 235, 255),
+		LightRange = 36,
+		LightBrightness = 1.5,
+		RingColor = Color3.fromRGB(22, 24, 30),
+		RingMaterial = Enum.Material.Metal,
+		RingRadiusScale = 1.14, -- リングの半径（弾の半径に対する比）
+		RingThickness = 0.55, -- リングの太さ（半径方向・軸方向）
+		RingSegments = 16, -- 1本のリングを組む棒の数
+		-- リングごとの傾き（X, Y, Z 度）と回る速さ（度/秒）
+		Rings = {
+			{ tilt = Vector3.new(0, 0, 0), spin = 160 },
+			{ tilt = Vector3.new(60, 0, 0), spin = -210 },
+			{ tilt = Vector3.new(0, 60, 40), spin = 260 },
+		},
+	},
 	BulletVisualEndGrace = 0.3, -- サーバーの弾が消えてから、クライアントの表示を消すまでの猶予（秒。複製の遅れぶん）
 
 	-- 弾の終了
@@ -294,6 +375,8 @@ local Config = {
 		PerBuildingCap = 15000,
 		AirborneHeight = 2, -- 下面が床からこの高さ（stud）以上離れている間を滞空とみなす
 	},
+	-- デバッグ：Studio で実行しているときだけ、解放条件を無視してすべてのステージを選べるようにする（公開したゲームでは無効）
+	DebugUnlockAllStages = false,
 	ScoreDebugLog = true, -- ショット終了時に加点の履歴を Output に出す
 
 	-- 通信
@@ -312,6 +395,11 @@ local Config = {
 	},
 
 	-- カメラ：①照準中（斜め見下ろし）→ ②弾追従（弾の斜め後ろ上空）→ ③街エリアに入ったらパノラマ（少し後ろ上空へ引く）
+	-- ステージごとのカメラの上書き（照準中。ない項目は Camera の値）。ステージ3：高い塔の先まで画面に入るよう、少し引いて水平に近く見る
+	-- AimLookY：注視点の高さ（省略で床面）
+	StageCamera = {
+		Stage3_Museum = { AimHeight = 40, AimBack = 70, AimLookZ = -150, AimLookY = 17 },
+	},
 	Camera = {
 		-- フィールド（発射台をセットする前）：キャラクターの後ろ上空。街が画面の上側、キャラクターが下側に映る
 		FieldHeight = 24, -- 床面からの高さ
@@ -482,9 +570,12 @@ local Config = {
 		},
 	},
 
-	-- キャラクター：ジャンプはしない（0）。スマホのジャンプボタンが右下の ▲・発射ボタンと重なって押せなかったため、ボタンごと出さない
+	-- キャラクター：ジャンプできる。スマホのジャンプボタンは右下の ▲・発射ボタンと重なるので、
+	-- 画面の真ん中あたり（下寄り）へ動かす（JumpButtonPosition。ボタンの左上の位置）
 	Character = {
-		JumpHeight = 0,
+		JumpHeight = 7.2,
+		WalkSpeed = 28, -- 歩く速さ（標準は 16。遅いという指摘があったため速くした）
+		JumpButtonPosition = UDim2.new(0.5, -35, 1, -130),
 	},
 
 	-- 発射台＝巨大スリングショット（台座＋2本の支柱＋ゴム＋玉を包む革）。大砲はステージ2（城）用に取っておく
@@ -519,6 +610,25 @@ local Config = {
 		ArrowBob = 1.2, -- 上下に揺れる幅
 		-- Phase 9：ステージ2（城）の発射台＝和風の大砲（重厚な木製の台車＋青銅色の砲身）。見た目だけで、
 		-- 玉（発射位置）・角度・弾の性能はスリングショットと同じ。玉は砲口から半分のぞかせる（後ろのカメラから見えるように）
+		-- 第3弾 Phase A：ステージ3の発射台「リニア電磁カタパルト」（見た目だけ）。金属のレールの間から玉を撃ち出し、青白く光るリング状のコイルが並ぶ
+		Catapult = {
+			RailLength = 34, -- 玉の後ろから前へのレールの全長
+			RailBehind = 14, -- 玉の中心より後ろの長さ
+			RailWidth = 1.8,
+			RailGap = 2.2, -- 玉の横の面からレールの内側までの隙間
+			PlateHeight = 0.8,
+			PillarWidth = 1.2,
+			MetalColor = Color3.fromRGB(150, 160, 175),
+			DarkColor = Color3.fromRGB(38, 42, 52),
+			CoilColor = Color3.fromRGB(70, 175, 235), -- 青白く光るリング（ネオンの眩しさを抑えた青）
+			CoilCount = 4,
+			CoilSegments = 14,
+			CoilThickness = 1.3,
+			CoilCollarWidth = 0.9, -- リングの金属の台座
+			CoilFirstAhead = 1, -- 最初のコイルの玉の中心からの前方距離
+			CoilSpacing = 6,
+			CoilExtra = 5, -- リングの半径に足す量（玉の半径に足す）
+		},
 		Cannon = {
 			MouthAhead = -1, -- 玉の中心から砲口までの距離（発射方向が +。負なら玉の前半分が砲口から出る）
 			BarrelLength = 9,
@@ -536,6 +646,11 @@ local Config = {
 		},
 	},
 	-- ライティング（サーバー起動時に Lighting へ設定する。立体感とネオンの輝きを出す）
+	-- ステージごとのライティングの上書き（クライアントがステージの切り替えで反映する。ない項目は下の Lighting の値）。
+	-- ステージ3：ガラスに空や太陽が映り込むよう、環境光の拡散・反射を強める
+	StageLighting = {
+		Stage3_Museum = { EnvironmentDiffuseScale = 1, EnvironmentSpecularScale = 1 },
+	},
 	Lighting = {
 		ClockTime = 16.5, -- 夕方前の少し傾いた日差し（ドラマチックな影）
 		GeographicLatitude = 35,
@@ -789,6 +904,7 @@ local Config = {
 			RowTotal = { ja = "合計", en = "Total" },
 			RowVsBest = { ja = "ベスト比", en = "vs Best" },
 			RowNewBest = { ja = "新記録！", en = "New best!" },
+			RowNewUnlock = { ja = "新ステージ解放！", en = "New Stage Unlocked!" }, -- 結果パネル：このプレイで解放条件を初めて満たした
 			RowRanking = { ja = "ランキング", en = "Ranking" },
 			RowCatalogNew = { ja = "新しく集めた", en = "New finds" },
 			RowCoins = { ja = "コイン", en = "Coins" },
@@ -1044,6 +1160,7 @@ local Config = {
 			OverlayTransparency = 0.45, -- パネルの後ろの暗い幕
 			PanelTransparency = 0.03, -- ステージ選択・図鑑のパネル（後ろの結果パネルが透けないようにほぼ不透明）
 			CatalogIcon = "📖",
+			UnlockIcon = "🔓", -- 結果パネル：新ステージ解放の行
 			CoinIcon = "💰",
 			LockIcon = "🔒",
 			RankIcon = "📊",
@@ -1135,6 +1252,21 @@ local Config = {
 			LightColor = Color3.fromRGB(150, 220, 255),
 			LightRange = 32,
 			LightBrightness = 3,
+		},
+		-- ステージ3「プラズマ・コア球」：水色から白への電気の尾＋青白い火花
+		PlasmaBullet = {
+			TrailColorStart = Color3.fromRGB(110, 235, 255),
+			TrailColorEnd = Color3.fromRGB(255, 255, 255),
+			TrailLifetime = 0.4,
+			TrailWidth = 13,
+			SparkRate = 110,
+			SparkColor = Color3.fromRGB(190, 235, 255),
+			SparkSize = 1.1,
+			SparkLifetime = NumberRange.new(0.15, 0.35),
+			SparkSpeed = NumberRange.new(10, 26),
+			LightColor = Color3.fromRGB(120, 235, 255),
+			LightRange = 36,
+			LightBrightness = 1.5,
 		},
 		-- 発射台（スリングショット）の発射：支柱の間の白い閃光・前へ飛ぶ空気の筋（Fire〜）・足元の土ぼこり（Smoke〜）
 		Muzzle = {
@@ -1326,6 +1458,8 @@ local Config = {
 		-- 前の曲：rbxassetid://109435748819424（DistroKid「Fallin' in Love "J-Rocks"」。推定 約 188 BPM だがボーカルあり）、rbxassetid://1847354862（APM「National Rock Anthem Of Japan E」）
 		-- PlaybackSpeed（省略で 1）を上げるとテンポが速くなる。KeepPitch = true なら音の高さは変えない（false なら高さも上がる）
 		Stage2_Castle = { AssetId = "rbxassetid://9038291937", Volume = 0.35, PlaybackSpeed = 1.4, KeepPitch = true },
+		-- 仮：APM（Roblox ライセンス済み）の曲。差し替えるときは AssetId を書き換える（"rbxassetid://0" で無音）
+		Stage3_Museum = { AssetId = "rbxassetid://85735197482652", Volume = 0.3 }, -- 「DRIFT NIGHT PHONK」（ユーザー指定）
 		FadeDuration = 0.8, -- ステージを切り替えるときのフェードアウト・フェードインの秒数
 	},
 }
