@@ -1345,7 +1345,7 @@ local CASTLE = {
 	-- 金の鯱鉾（棟の両端に1体ずつ。どちらも黄金ターゲット）
 	ShachiSize = Vector3.new(2.6, 4.4, 3.4),
 	ShachiInset = 2,
-	ShachiValue = 6000,
+	ShachiValue = 6600,
 	-- 小物
 	Yagura = { positions = { Vector2.new(-80, -232), Vector2.new(80, -232) } },
 	-- 火薬車：爆発は小さめ（ExplosionRadius。実寸）にして、城の石垣（約 33 先）には届かないようにする（届くと荷車を撃つだけで天守が崩れた）
@@ -1355,16 +1355,17 @@ local CASTLE = {
 	Pines = { positions = { Vector2.new(-58, -206), Vector2.new(58, -206) } },
 	-- 基本価値（属性 BaseValue）
 	Value = {
-		Stone = 800,
-		Deck = 2000,
-		Gate = 1500,
-		Column = 400,
-		Panel = 400,
-		Window = 300,
-		Eave = 1200,
-		Skirt = 600,
-		TopRoof = 2500,
-		Ridge = 1500,
+		-- 50万点に届きにくいという指摘で、すべて約 1.1 倍にした（石垣 800→880 など）
+		Stone = 880,
+		Deck = 2200,
+		Gate = 1650,
+		Column = 440,
+		Panel = 440,
+		Window = 330,
+		Eave = 1320,
+		Skirt = 660,
+		TopRoof = 2750,
+		Ridge = 1650,
 	},
 }
 
