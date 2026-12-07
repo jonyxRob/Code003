@@ -13,6 +13,7 @@ local RunService = game:GetService("RunService")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config"))
 local Types = require(Shared:WaitForChild("Types"))
+local StageUnlock = require(Shared:WaitForChild("StageUnlock"))
 
 local StageBuilder = require(script.Parent.StageBuilder)
 local BulletService = require(script.Parent.BulletService)
@@ -198,6 +199,13 @@ local function finishPlay(player: Player, session: PlayerSession, endedEarly: bo
 	DataManager.addCoins(player, coins)
 	DataManager.addStats(player, stageId, { Plays = 1 }) -- 集計用：最後まで終えたプレイの数
 	local profile = DataManager.get(player)
+	-- このプレイで初めて解放条件を満たしたステージ（自己ベストが更新される前後を比べる）
+	local newUnlocked: { string } = {}
+	if profile and improved then
+		local before = table.clone(profile.BestScores)
+		before[stageId] = oldBest
+		newUnlocked = StageUnlock.newlyUnlocked(before, profile.BestScores)
+	end
 
 	local result: Types.PlayResult = {
 		shots = session.shotResults,
@@ -209,6 +217,7 @@ local function finishPlay(player: Player, session: PlayerSession, endedEarly: bo
 		newRecord = improved,
 		coinsEarned = coins,
 		newCatalogCount = session.newCatalogCount,
+		newUnlockedStages = newUnlocked,
 	}
 	print(`[GameServer] play finished: best shot #{result.bestShotIndex} = {result.bestTotal} ({#result.shots} shots, endedEarly={endedEarly}) stage={stageId} record={result.stageBest} new={improved} coins+{coins}`)
 	local r = remotes
@@ -483,8 +492,8 @@ local function onSelectStage(player: Player, stageId: unknown)
 		reject(player, "SelectStage", "already selected")
 		return
 	end
-	if not DataManager.isUnlocked(player, stageId) and not DataManager.unlock(player, stageId) then
-		reject(player, "SelectStage", "locked (not enough coins)")
+	if not DataManager.isUnlocked(player, stageId) then
+		reject(player, "SelectStage", "locked (unlock requirements not met)")
 		pushProfile(player)
 		return
 	end

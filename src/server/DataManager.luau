@@ -11,6 +11,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config"))
+local StageUnlock = require(Shared:WaitForChild("StageUnlock"))
 
 export type SoundSettings = { Bgm: number, Se: number, Muted: boolean }
 
@@ -34,7 +35,6 @@ export type Profile = {
 	BestScores: { [string]: number }, -- ステージ ID → 自己ベスト
 	Coins: number,
 	Catalog: { [string]: boolean }, -- 図鑑：壊したことのある CatalogId
-	Unlocked: { [string]: boolean }, -- 解放済みのステージ（UnlockCost > 0 のもの）
 	SelectedStage: string, -- 最後に選んだステージ（次回はこのステージから）
 	Sound: SoundSettings, -- 音量（段階 0〜Config.Audio.Levels）とミュート
 	Stats: { [string]: StageStats }, -- ステージ ID → 累計（集計用。表示はまだしない）
@@ -117,7 +117,6 @@ local function newProfile(): Profile
 		BestScores = best,
 		Coins = 0,
 		Catalog = {},
-		Unlocked = {},
 		SelectedStage = Config.DefaultStage,
 		Sound = { Bgm = Config.Audio.DefaultBgm, Se = Config.Audio.DefaultSe, Muted = false },
 		Stats = {},
@@ -151,13 +150,6 @@ local function normalize(raw: unknown): Profile
 			end
 		end
 	end
-	if typeof(data.Unlocked) == "table" then
-		for id, value in data.Unlocked do
-			if isStage(id) and value == true then
-				profile.Unlocked[id] = true
-			end
-		end
-	end
 	if isStage(data.SelectedStage) then
 		profile.SelectedStage = data.SelectedStage
 	end
@@ -185,7 +177,6 @@ local function serialize(profile: Profile): { [string]: any }
 		BestScores = table.clone(profile.BestScores),
 		Coins = profile.Coins,
 		Catalog = table.clone(profile.Catalog),
-		Unlocked = table.clone(profile.Unlocked),
 		SelectedStage = profile.SelectedStage,
 		Sound = table.clone(profile.Sound),
 		Stats = statsCopy(profile.Stats),
@@ -362,44 +353,12 @@ function DataManager.catalogList(player: Player): { string }
 	return list
 end
 
-local function stageDef(stageId: string): typeof(Config.Stages[1])?
-	for _, stage in Config.Stages do
-		if stage.Id == stageId then
-			return stage
-		end
-	end
-	return nil
-end
-
+-- ステージが解放済みか。解放条件（Config.Stages[].UnlockRequirements）を、自己ベストから毎回判定する
+-- （保存はしない。すでに条件を満たしている既存データも、読み込んだ時点で自動的に解放扱いになる）
 function DataManager.isUnlocked(player: Player, stageId: string): boolean
-	local def = stageDef(stageId)
-	if not def then
-		return false
-	end
-	if def.UnlockCost <= 0 then
-		return true
-	end
 	local profile = profiles[player]
-	return profile ~= nil and profile.Unlocked[stageId] == true
-end
-
--- コインでステージを解放する（足りなければ false）
-function DataManager.unlock(player: Player, stageId: string): boolean
-	local def = stageDef(stageId)
-	local profile = profiles[player]
-	if not def or not profile then
-		return false
-	end
-	if DataManager.isUnlocked(player, stageId) then
-		return true
-	end
-	if profile.Coins < def.UnlockCost then
-		return false
-	end
-	profile.Coins -= def.UnlockCost
-	profile.Unlocked[stageId] = true
-	dirty[player] = true
-	return true
+	local best = if profile then profile.BestScores else {}
+	return StageUnlock.isUnlocked(stageId, best)
 end
 
 -- 音量の値を検証する（クライアントから届いた値・保存されていた値。段階は 0〜Levels の整数）

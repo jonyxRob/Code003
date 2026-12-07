@@ -34,6 +34,7 @@ export type PlayResult = {
 	newRecord: boolean?, -- このプレイで自己ベストを更新した
 	coinsEarned: number?,
 	newCatalogCount: number?, -- このプレイで図鑑に新しく登録した収集物の数
+	newUnlockedStages: { string }?, -- このプレイで新しく解放されたステージの ID（解放条件を初めて満たした）
 }
 
 -- Phase 9：ランキング（ステージ別）。position は上位 TopCount 人に入っているときだけ
@@ -42,6 +43,16 @@ export type RankInfo = {
 	total: number, -- 参加者数（スコア帯の人数の合計）
 	topPercent: number, -- 1〜100
 }
+
+-- ステージの定義（Config.Stages の1件）。UnlockRequirements が空なら最初から解放
+export type UnlockRequirement = { StageId: string, MinScore: number } -- 指定ステージの自己ベストが MinScore 以上
+export type StageDef = {
+	Id: string,
+	Icon: string,
+	Launcher: string, -- 発射台の見た目（性能はすべて同じ）
+	UnlockRequirements: { UnlockRequirement },
+}
+export type UnlockProgress = { stageId: string, score: number, minScore: number, met: boolean }
 
 -- Phase 9：クライアントへ送るプロフィール（表示用。値はすべてサーバーのもの）
 export type PublicProfile = {

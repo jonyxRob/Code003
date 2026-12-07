@@ -19,6 +19,13 @@ local FLOOR_THICKNESS = 2
 local BULLET_RADIUS = 7.5 -- 2.5 → 3.75 → 巨大スケール化で ×2（直径 15＝キャラクターの約3倍の巨大な鉄球）
 local BULLET_HOVER_GAP = 0.5 -- 弾の下端と床の隙間（床との摩擦・接触を避ける）
 
+local Types = require(script.Parent.Types)
+
+local STAGES: { Types.StageDef } = {
+	{ Id = "Stage1_Town", Icon = "🏢", Launcher = "Slingshot", UnlockRequirements = {} },
+	{ Id = "Stage2_Castle", Icon = "🏯", Launcher = "Cannon", UnlockRequirements = {} },
+}
+
 local Config = {
 	-- ステージ
 	WorldScale = WORLD_SCALE, -- 街の配置・建物の大きさの倍率（StageBuilder が使う）
@@ -41,11 +48,11 @@ local Config = {
 	MaxPlayersPerServer = 6, -- 空きスロットがないときは参加を断る（公開時はゲーム設定のサーバーの最大人数もこの値にそろえる）
 
 	-- Phase 9：ステージ（表示順）。Icon はステージ選択・図鑑の見出しに使う（言語非依存）。
-	-- UnlockCost：解放に必要なコイン（0 なら最初から解放。テストしやすいよう城も 0）。Launcher：発射台の見た目（性能はすべて同じ）
-	Stages = {
-		{ Id = "Stage1_Town", Icon = "🏢", UnlockCost = 0, Launcher = "Slingshot" },
-		{ Id = "Stage2_Castle", Icon = "🏯", UnlockCost = 0, Launcher = "Cannon" },
-	},
+	-- UnlockRequirements：解放条件（{ StageId, MinScore } の配列。すべて満たすと解放。空なら最初から解放）。判定は shared の StageUnlock。
+	-- 例（Phase A 以降）：{ { StageId = "Stage1_Town", MinScore = UnlockScore }, { StageId = "Stage2_Castle", MinScore = UnlockScore } }
+	-- Launcher：発射台の見た目（性能はすべて同じ）
+	Stages = STAGES, -- 定義は上の STAGES（型 Types.StageDef）
+	UnlockScore = 500000, -- 次のステージを解放するのに必要な自己ベスト（Vo3.3）
 	DefaultStage = "Stage1_Town",
 	StageSelectCooldown = 1.0, -- ステージ切り替え（アリーナの作り直し）を受け付ける最短間隔（秒）
 

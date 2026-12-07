@@ -757,7 +757,9 @@ local function onRenderStep(dt: number)
 				if not isPointerOverButton(m) then
 					updateAngleFromRay(camera:ViewportPointToRay(m.X, m.Y))
 				end
-			else
+			elseif pointerMode == "Touch" then
+				-- "Pad"（ボタン・キーで向きを変えた後）は何もしない。以前は else で Pad もここへ来て、
+				-- 前にタッチした位置へ毎フレーム向きを戻してしまい、タブレットでボタンが効かなかった
 				local p = touchAimScreenPos
 				if p then
 					-- タッチ位置は GUI 座標（インセット除く）なので ScreenPointToRay を使う

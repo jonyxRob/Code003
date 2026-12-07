@@ -12,6 +12,7 @@ local UserInputService = game:GetService("UserInputService")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config"))
 local Types = require(Shared:WaitForChild("Types"))
+local StageUnlock = require(Shared:WaitForChild("StageUnlock"))
 
 export type Callbacks = {
 	onSelectStage: (stageId: string) -> (),
@@ -229,7 +230,7 @@ local function rebuildStageCards()
 		local card = Instance.new("TextButton")
 		card.Name = "Card"
 		card.Text = ""
-		card.AutoButtonColor = unlocked or p.coins >= stage.UnlockCost
+		card.AutoButtonColor = unlocked
 		card.Size = UDim2.fromOffset(w, h)
 		card.Position = UDim2.fromOffset(gap + (i - 1) * (w + gap), 48)
 		card.BackgroundColor3 = S.CardColor
@@ -254,9 +255,19 @@ local function rebuildStageCards()
 			rankLabel.Size = UDim2.new(1, -12, 0, h * 0.16)
 			rankLabel.Position = UDim2.new(0, 6, 0, h * 0.72)
 		else
-			local lock = newLabel("Lock", `{S.LockIcon} {S.CoinIcon} {formatNumber(stage.UnlockCost)}`, COLORS.Text, card)
-			lock.Size = UDim2.new(1, -12, 0, h * 0.2)
-			lock.Position = UDim2.new(0, 6, 0, h * 0.6)
+			-- 解放条件の進み具合：「🔒」と、条件ごとに「🏛 420,000 / 500,000」（満たしたものは ✅）
+			local lock = newLabel("Lock", S.LockIcon, COLORS.Text, card)
+			lock.Size = UDim2.new(1, -12, 0, h * 0.16)
+			lock.Position = UDim2.new(0, 6, 0, h * 0.48)
+			local rows = StageUnlock.progress(stage.Id, p.bestScores)
+			local rowHeight = h * 0.16
+			for r, req in rows do
+				local def = StageUnlock.getDef(req.stageId)
+				local text = `{if def then def.Icon else "?"} {formatNumber(req.score)} / {formatNumber(req.minScore)}{if req.met then " ✅" else ""}`
+				local row = newLabel("Requirement", text, if req.met then COLORS.Best else COLORS.Text, card)
+				row.Size = UDim2.new(1, -12, 0, rowHeight)
+				row.Position = UDim2.new(0, 6, 0, h * 0.64 + (r - 1) * rowHeight)
+			end
 		end
 		card.Activated:Connect(function()
 			StageUI.selectStage(i)
@@ -272,6 +283,9 @@ function StageUI.selectStage(index: number)
 	local p = profile
 	if not stage or not p then
 		return
+	end
+	if not p.unlocked[stage.Id] then
+		return -- 未解放：条件の進み具合を見せるだけ（選べない。サーバーも同じ条件で断る）
 	end
 	closeStagePanel()
 	local cb = callbacks
