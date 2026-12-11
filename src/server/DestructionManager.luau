@@ -406,6 +406,19 @@ function DestructionManager.new(opts: Options): Manager
 		-- 一緒に固定された重り（子の破壊対象外パーツ。倒れるときの先端になる）も、同じようにぶつかった相手を壊す。
 		-- 速さは接触したパーツの位置での速度（傾いて倒れるときは、重心より先端のほうが速い）
 		local function watchImpacts(toucher: BasePart)
+			-- 属性 ImpactMemory の破片（転がる大岩）：固定されたパーツにぶつかると、Touched の時点ではもう跳ね返って遅くなっているので、
+			-- 直近 0.3 秒の最高の速さも衝突の速さとして使う
+			local memory = toucher:GetAttribute(Config.Attributes.ImpactMemory) == true
+			local peakSpeed, peakAt = 0, 0
+			if memory then
+				table.insert(entry.touchConnections, RunService.Heartbeat:Connect(function()
+					local v = toucher.AssemblyLinearVelocity.Magnitude
+					local now = os.clock()
+					if v >= peakSpeed or now - peakAt > 0.3 then
+						peakSpeed, peakAt = v, now
+					end
+				end))
+			end
 			table.insert(entry.touchConnections, toucher.Touched:Connect(function(other: BasePart)
 				if entry.removed or destroyed[other] or not isDestructible(other) then
 					return
@@ -414,6 +427,9 @@ function DestructionManager.new(opts: Options): Manager
 					return -- Phase 9：上の全部を支える大きなパーツは、破片では壊れない（支え・爆発・衝撃波・弾では壊れる）
 				end
 				local relativeSpeed = (toucher:GetVelocityAtPosition(toucher.Position) - other.AssemblyLinearVelocity).Magnitude
+				if memory and os.clock() - peakAt <= 0.3 then
+					relativeSpeed = math.max(relativeSpeed, peakSpeed - other.AssemblyLinearVelocity.Magnitude)
+				end
 				if relativeSpeed >= Config.DebrisImpactSpeed then
 					if destroyPart(other, "Debris") then
 						print(`[Destruction] debris impact: {toucher.Name} -> {other.Name} (speed={string.format("%.1f", relativeSpeed)})`)
@@ -751,7 +767,10 @@ function DestructionManager.new(opts: Options): Manager
 		local now = os.clock()
 		for _, entry in debris do
 			-- 導火線中の Explosive は寿命で消さない（爆発で消える）
-			if not entry.removed and fuses[entry.part] == nil and now - entry.destroyedAt >= Config.DebrisLifetime then
+			-- 属性 Shatter の破片（巨像の石像）は、見た目が砕け散るので、判定用の箱は早く片付ける
+			-- （箱が残ると、上にある円盤などがその上に乗ったまま宙に浮いて見える）
+			local lifetime = if entry.part:GetAttribute(Config.Attributes.Shatter) ~= nil then Config.ShatterRemoveDelay else Config.DebrisLifetime
+			if not entry.removed and fuses[entry.part] == nil and now - entry.destroyedAt >= lifetime then
 				removeDebris(entry)
 				removedByLifetime += 1
 			end

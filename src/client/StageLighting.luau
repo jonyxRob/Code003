@@ -11,12 +11,20 @@ local Config = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Co
 
 local StageLighting = {}
 
+-- 上書きできる項目（ない項目は Config.Lighting の既定値に戻す）
+local FIELDS = { "EnvironmentDiffuseScale", "EnvironmentSpecularScale", "ClockTime", "Ambient", "OutdoorAmbient", "Brightness", "ExposureCompensation" }
+
 local function apply()
 	local stageId = Players.LocalPlayer:GetAttribute("StageId")
-	local override = if typeof(stageId) == "string" then Config.StageLighting[stageId] else nil
-	local base = Config.Lighting
-	Lighting.EnvironmentDiffuseScale = if override and override.EnvironmentDiffuseScale then override.EnvironmentDiffuseScale else base.EnvironmentDiffuseScale
-	Lighting.EnvironmentSpecularScale = if override and override.EnvironmentSpecularScale then override.EnvironmentSpecularScale else base.EnvironmentSpecularScale
+	local overrides: any = Config.StageLighting
+	local override: any = if typeof(stageId) == "string" then overrides[stageId] else nil
+	local base: any = Config.Lighting
+	for _, field in FIELDS do
+		local value = if override and override[field] ~= nil then override[field] else base[field]
+		if value ~= nil then
+			(Lighting :: any)[field] = value
+		end
+	end
 end
 
 function StageLighting.init()

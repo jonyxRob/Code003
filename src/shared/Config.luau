@@ -37,6 +37,16 @@ local STAGES: { Types.StageDef } = {
 			{ StageId = "Stage2_Castle", MinScore = UNLOCK_SCORE },
 		},
 	},
+	-- 第3弾 Phase B：古代神殿・巨大像。美術館（ステージ3）でスコア UNLOCK_SCORE 以上を出すと解放される
+	{
+		Id = "Stage4_Temple",
+		BulletStyle = "Rock",
+		Icon = "🐫",
+		Launcher = "Ballista",
+		UnlockRequirements = {
+			{ StageId = "Stage3_Museum", MinScore = UNLOCK_SCORE },
+		},
+	},
 }
 
 local Config = {
@@ -135,6 +145,14 @@ local Config = {
 		{ Id = "RoyalTiara", Stage = "Stage3_Museum" },
 		{ Id = "Meteorite", Stage = "Stage3_Museum" },
 		{ Id = "PaintingFrame", Stage = "Stage3_Museum" },
+		{ Id = "PharaohMask", Stage = "Stage4_Temple" },
+		{ Id = "Scarab", Stage = "Stage4_Temple" },
+		{ Id = "Ankh", Stage = "Stage4_Temple" },
+		{ Id = "Bastet", Stage = "Stage4_Temple" },
+		{ Id = "CanopicJar", Stage = "Stage4_Temple" },
+		{ Id = "HieroglyphTablet", Stage = "Stage4_Temple" },
+		{ Id = "SunAmulet", Stage = "Stage4_Temple" },
+		{ Id = "Armillary", Stage = "Stage4_Temple" },
 	},
 	-- 図鑑の収集物。スコア・連鎖・弾や破片の動きには一切関わらない（置き場所を抽選してもランキングが公平なまま）。
 	-- 集まるのは、弾が直接触れたときと、衝撃波（ShockwaveRadius 以内）を受けたときだけ。爆発・破片・崩落では集まらない。
@@ -217,6 +235,77 @@ local Config = {
 			PierSpacing = 190,
 		},
 	},
+	-- 第3弾 Phase B：ステージ4「古代神殿・巨大像」のアリーナの見た目（寸法・反射壁・発射ラインは町と同じ）
+	TempleArena = {
+		FloorColor = Color3.fromRGB(214, 188, 138), -- 砂岩の石畳
+		FloorMaterial = Enum.Material.Sandstone,
+		PathColor = Color3.fromRGB(176, 146, 100), -- 発射ラインから巨像へ続く参道
+		PathMaterial = Enum.Material.Cobblestone,
+		PathWidth = 30,
+		PathEndZ = -150, -- 参道の奥の端（巨像の前）
+		PathTrimColor = Color3.fromRGB(70, 140, 190), -- 参道の縁のラピスラズリ色の線
+		SandColor = Color3.fromRGB(232, 208, 150), -- 参道の両脇の砂
+		SandMaterial = Enum.Material.Sand,
+		SandWidth = 40,
+		-- 反射壁：砂岩の壁に、古代文字のレリーフ（暗い帯と金の記号）と松明
+		WallColor = Color3.fromRGB(205, 174, 122),
+		WallMaterial = Enum.Material.Sandstone,
+		CapColor = Color3.fromRGB(176, 146, 100),
+		CapHeight = 2.4,
+		CapOverhang = 1.6,
+		ReliefColor = Color3.fromRGB(104, 76, 48), -- レリーフの暗い帯
+		ReliefBandHeight = 7,
+		GlyphColor = Color3.fromRGB(214, 172, 72), -- 古代文字の記号（金）
+		GlyphSpacing = 9,
+		GlyphLayers = 2, -- 帯の段数
+		TorchSpacing = 44,
+		TorchColor = Color3.fromRGB(255, 150, 50),
+		TorchLightRange = 26,
+		TorchLightBrightness = 0.9,
+		LaunchLineColor = Color3.fromRGB(80, 190, 230),
+		-- フィールド（発射ラインより手前の広場）
+		PlazaColor = Color3.fromRGB(222, 198, 150),
+		PlazaMaterial = Enum.Material.Sand,
+		EdgeWallColor = Color3.fromRGB(190, 160, 112),
+		EdgeWallMaterial = Enum.Material.Sandstone,
+	},
+	-- 第3弾 Phase B：ステージ4の遠景（砂漠・砂丘・ピラミッド・オアシス・ヤシの木）。すべて見た目だけ
+	TempleScenery = {
+		SandColor = Color3.fromRGB(226, 198, 140),
+		SandMaterial = Enum.Material.Sand,
+		QuayColor = Color3.fromRGB(190, 158, 108),
+		GroundColor = Color3.fromRGB(214, 184, 126), -- 海の代わりの砂漠の面
+		TreeCount = 18, -- アリーナの外のヤシの木
+		TrunkColor = Color3.fromRGB(130, 100, 64),
+		PalmColor = Color3.fromRGB(70, 140, 70),
+		Dunes = {
+			{ center = Vector2.new(-700, -300), size = 520 },
+			{ center = Vector2.new(780, -420), size = 600 },
+			{ center = Vector2.new(-1100, -1000), size = 900 },
+			{ center = Vector2.new(1200, -1100), size = 950 },
+			{ center = Vector2.new(0, -1500), size = 1200 },
+			{ center = Vector2.new(-1500, 100), size = 760 },
+			{ center = Vector2.new(1500, 150), size = 800 },
+		},
+		DuneColor = Color3.fromRGB(222, 190, 128),
+		DuneFarColor = Color3.fromRGB(205, 175, 150),
+		-- ピラミッド：AI 生成のメッシュ（base・height は大きさ。center は中心からの相対）。読み込みに失敗したら段々の四角い板で代用
+		PyramidMeshId = "rbxassetid://131736987305591",
+		PyramidTextureId = "rbxassetid://136467870844299",
+		Pyramids = {
+			{ center = Vector2.new(-420, -820), base = 420, height = 390, layers = 16 },
+			{ center = Vector2.new(360, -980), base = 560, height = 520, layers = 18 },
+			{ center = Vector2.new(820, -640), base = 260, height = 240, layers = 12 },
+		},
+		PyramidColor = Color3.fromRGB(214, 180, 118),
+		PyramidFarColor = Color3.fromRGB(198, 168, 146),
+		-- オアシス：池と、まわりのヤシ
+		Oases = {
+			{ center = Vector2.new(-330, -330), radius = 90 },
+			{ center = Vector2.new(400, -400), radius = 110 },
+		},
+		OasisColor = Color3.fromRGB(60, 170, 180),
+	},
 	-- Phase 9：ステージ2の遠景（水堀・桜と松・雪化粧の富士山風の山）。すべて見た目だけ
 	CastleScenery = {
 		GrassColor = Color3.fromRGB(110, 150, 80),
@@ -274,6 +363,15 @@ local Config = {
 	BulletVisualMaterial = Enum.Material.Metal,
 	-- 第3弾 Phase A：ステージ3の弾「プラズマ・コア球」（クライアントの見た目だけ。半径・物理・判定は鉄球と同じ）
 	-- 水色に光るネオンのコアに、細い黒い金属のリングを違う角度で交差させて回す
+	-- 第3弾 Phase B：ステージ4の弾「岩」（クライアントの見た目だけ。AI 生成の岩のメッシュを、鉄球の少し外側にかぶせる）
+	RockBullet = {
+		MeshId = "rbxassetid://122746739239894",
+		TextureId = "rbxassetid://82405438340484",
+		Scale = 1.1, -- 鉄球の直径に対する岩の大きさ（球をすっぽり覆う）
+		CoreColor = Color3.fromRGB(150, 126, 92), -- 下の球の色（岩の隙間から見える）
+		CoreMaterial = Enum.Material.Slate,
+		SpinRate = 5, -- 飛ぶときの回転（rad/秒）
+	},
 	PlasmaBullet = {
 		CoreColor = Color3.fromRGB(90, 230, 255),
 		CoreMaterial = Enum.Material.Neon,
@@ -346,6 +444,7 @@ local Config = {
 	-- 破片
 	MaxDebris = 150,
 	DebrisLifetime = 4, -- 秒
+	ShatterRemoveDelay = 0.4, -- 秒。属性 Shatter の破片（砕け散る石像の判定用の箱）が崩れてから片付くまで
 	DebrisLogInterval = 1, -- 破片数のログを出す間隔（秒。変化があったときだけ）
 	DebrisImpactSpeed = 28, -- 破片がこの相対速度（stud/s）以上でぶつかったら、相手を壊す（指示書にない追加仕様）
 
@@ -391,6 +490,8 @@ local Config = {
 		IgnoreDebris = "IgnoreDebris", -- Phase 9：true なら破片の衝突では壊れない（城の床・各層の屋根の床など、上の全部を支える大きなパーツ）
 		ExplosionRadius = "ExplosionRadius", -- Phase 9：このパーツの爆発の半径（number。なければ Config.ExplosionRadius）
 		Reflections = "Reflections", -- Phase 9：サーバーの弾が壁で反射した回数（number）
+		Shatter = "Shatter", -- 数値。崩れた瞬間に、元の見た目（メッシュ）を石のかけら（この数）に置き換えて砕け散らせる（クライアントだけの見た目）
+		ImpactMemory = "ImpactMemory", -- 第3弾 Phase B：true の破片（転がる大岩）は、衝突の速さに直近 0.3 秒の最高速度も使う（固定されたパーツに当たって跳ね返る前の速さ）
 		NeedsReflection = "NeedsReflection", -- Phase 9：true の収集物（隅）は、反射した弾が触れるか、その弾の衝撃波でだけ集まる
 	},
 
@@ -399,6 +500,7 @@ local Config = {
 	-- AimLookY：注視点の高さ（省略で床面）
 	StageCamera = {
 		Stage3_Museum = { AimHeight = 40, AimBack = 70, AimLookZ = -150, AimLookY = 17 },
+		Stage4_Temple = { AimHeight = 38, AimBack = 64, AimLookZ = -160, AimLookY = 14 },
 	},
 	Camera = {
 		-- フィールド（発射台をセットする前）：キャラクターの後ろ上空。街が画面の上側、キャラクターが下側に映る
@@ -629,6 +731,28 @@ local Config = {
 			CoilSpacing = 6,
 			CoilExtra = 5, -- リングの半径に足す量（玉の半径に足す）
 		},
+		-- 第3弾 Phase B：ステージ4の発射台「古代大型バリスタ」（見た目だけ）。木の台座・両脇の梁・前の横木・
+		-- 後ろへそる2本の弓の腕（先に青銅の金具）と、腕の先から玉の後ろへ引き絞る太い縄。玉・角度・弾の性能は他と同じ
+		Ballista = {
+			WoodColor = Color3.fromRGB(122, 84, 50),
+			DarkWoodColor = Color3.fromRGB(78, 54, 34),
+			BronzeColor = Color3.fromRGB(196, 146, 60),
+			RopeColor = Color3.fromRGB(236, 222, 182),
+			RailLength = 36,
+			RailBehind = 16, -- 玉の中心より後ろの長さ
+			RailWidth = 2.2,
+			RailGap = 2, -- 玉の横の面から梁の内側までの隙間
+			PlateHeight = 0.9,
+			PillarWidth = 1.6,
+			CrossAhead = 7, -- 玉の中心から前の横木までの距離
+			CrossThickness = 2.4,
+			LimbOut = 15, -- 腕の先の、玉の横の面からの外向きの距離
+			LimbBack = 13, -- 腕の先が横木より後ろへそる距離
+			LimbWidth = 2.6,
+			TipSize = 3.4,
+			StringWidth = 0.7,
+			RibCount = 4, -- 台座の横の補強材
+		},
 		Cannon = {
 			MouthAhead = -1, -- 玉の中心から砲口までの距離（発射方向が +。負なら玉の前半分が砲口から出る）
 			BarrelLength = 9,
@@ -650,6 +774,8 @@ local Config = {
 	-- ステージ3：ガラスに空や太陽が映り込むよう、環境光の拡散・反射を強める
 	StageLighting = {
 		Stage3_Museum = { EnvironmentDiffuseScale = 1, EnvironmentSpecularScale = 1 },
+		-- ステージ4：砂漠の午後の暖かい光（空は同じ。太陽の高さと環境光を変える）
+		Stage4_Temple = { ClockTime = 14.2, Brightness = 2.2, ExposureCompensation = -0.45, Ambient = Color3.fromRGB(90, 76, 60), OutdoorAmbient = Color3.fromRGB(150, 128, 100) },
 	},
 	Lighting = {
 		ClockTime = 16.5, -- 夕方前の少し傾いた日差し（ドラマチックな影）
@@ -1392,6 +1518,24 @@ local Config = {
 			LandingHeight = 3, -- 下面が床からこの高さ以内のとき着地とみなす
 			LandingTrackTime = 5, -- 破壊から何秒まで着地を見張るか
 			Cleanup = 2,
+			-- 第3弾 Phase B：巨像などの大きな石像（属性 Shatter）が崩れる演出（見た目だけ）。
+			-- 崩れた瞬間に元のメッシュを隠し、同じ体積に石のかけらを並べて、その場で砕け散らせる。かけらは落ちて積もる
+			Shatter = {
+				DustColor = Color3.fromRGB(222, 196, 150),
+				BurstParticles = 160, -- 崩れた瞬間の砂煙の数
+				BurstSize = NumberRange.new(22, 48),
+				BurstSpeed = NumberRange.new(10, 28),
+				BurstLifetime = NumberRange.new(1.8, 3.2),
+				TrailRate = 50, -- 崩れて落ちている間、パーツから出し続ける砂煙（個/秒）
+				TrailSize = NumberRange.new(14, 28),
+				TrailLifetime = NumberRange.new(1.4, 2.4),
+				TrailTime = 2.2, -- 砂煙を出し続ける秒数
+				ChunkSize = NumberRange.new(0.08, 0.2), -- かけら 1 つの大きさ（パーツの一番長い辺に対する比）
+				ChunkSpeed = NumberRange.new(2, 14), -- 砕けるときの飛び出す速さ（stud/s。その場で崩れる感じにするため小さい）
+				ChunkLife = 9, -- かけらが積もったまま残る秒数（最後の 1 秒で小さくなる）
+				LandDust = 6, -- かけらが落ちて積もる間に出す、足元の砂煙の回数
+				ChunkColors = { Color3.fromRGB(226, 186, 150), Color3.fromRGB(205, 160, 126), Color3.fromRGB(238, 204, 168), Color3.fromRGB(176, 138, 108) },
+			},
 		},
 	},
 
@@ -1460,6 +1604,8 @@ local Config = {
 		Stage2_Castle = { AssetId = "rbxassetid://9038291937", Volume = 0.35, PlaybackSpeed = 1.4, KeepPitch = true },
 		-- 仮：APM（Roblox ライセンス済み）の曲。差し替えるときは AssetId を書き換える（"rbxassetid://0" で無音）
 		Stage3_Museum = { AssetId = "rbxassetid://85735197482652", Volume = 0.3 }, -- 「DRIFT NIGHT PHONK」（ユーザー指定）
+		-- 仮：ステージ1の曲を少し遅くして流す（本番の曲 ID に差し替える。"rbxassetid://0" で無音）
+		Stage4_Temple = { AssetId = "rbxassetid://1836356253", Volume = 0.3, PlaybackSpeed = 0.9, KeepPitch = true },
 		FadeDuration = 0.8, -- ステージを切り替えるときのフェードアウト・フェードインの秒数
 	},
 }

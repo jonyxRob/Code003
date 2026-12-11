@@ -311,21 +311,15 @@ local function build(board: BasePart)
 	g.ResetOnSpawn = false
 	g.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 
-	-- 上の段：ステージのタブ（左）・期間のタブ（右）
+	-- 上の段：ステージのタブ（左）・見出し（中）・期間のタブ（右）
 	local header = Instance.new("Frame")
 	header.Name = "Header"
 	header.BackgroundTransparency = 1
 	header.Size = UDim2.fromScale(0.94, 0.1)
 	header.Position = UDim2.fromScale(0.03, 0.025)
 	header.Parent = g
-	local tabW = 0.12
-	for i, stage in Config.Stages do
-		local tab = newTab(`Stage_{stage.Id}`, stage.Icon, header, function()
-			selectStage(i)
-		end)
-		tab.Size = UDim2.fromScale(tabW, 1)
-		tab.Position = UDim2.fromScale((i - 1) * (tabW + 0.015), 0)
-	end
+	-- ステージのタブは置かない：板は、いま遊んでいるステージのスコアだけを出す（setStage で切り替わる）
+	local gap = 0.01
 	local pw = 0.14
 	for i, period in PERIODS do
 		local tab = newTab(`Period_{period}`, Locale.get(PERIOD_TEXT[period] or "BoardDay"), header, function()
@@ -333,27 +327,23 @@ local function build(board: BasePart)
 		end)
 		tab.Size = UDim2.fromScale(pw, 1)
 		tab.AnchorPoint = Vector2.new(1, 0)
-		tab.Position = UDim2.fromScale(1 - (#PERIODS - i) * (pw + 0.015), 0)
+		tab.Position = UDim2.fromScale(1 - (#PERIODS - i) * (pw + gap), 0)
 	end
 
-	-- PC：キーの札（ステージのタブの列の右上に G、期間のタブの列の右上に T）
+	-- PC：キーの札（期間のタブの列の右上に T）
 	if UserInputService.KeyboardEnabled then
-		local stageCount = #Config.Stages
-		local lastStage = header:FindFirstChild(`Stage_{Config.Stages[stageCount].Id}`) :: GuiObject?
 		local lastPeriod = header:FindFirstChild(`Period_{PERIODS[#PERIODS]}`) :: GuiObject?
-		if lastStage then
-			keyBadge(lastStage, Config.Keys.BoardStage.Label)
-		end
 		if lastPeriod then
 			keyBadge(lastPeriod, Config.Keys.BoardPeriod.Label)
 		end
 	end
 
-	-- 見出し（ステージのタブと期間のタブの間）
+	-- 見出し（期間のタブの左）
 	local title = newLabel("Title", `🏆 TOP {SPEC.TopCount}`, SPEC.TitleColor, header)
 	title.Font = Enum.Font.GothamBlack
-	title.Size = UDim2.fromScale(0.27, 1)
-	title.Position = UDim2.fromScale(0.27, 0)
+	local titleRight = 1 - #PERIODS * (pw + gap) - gap
+	title.Size = UDim2.fromScale(titleRight, 1)
+	title.Position = UDim2.fromScale(0, 0)
 
 	-- 上位の行
 	local list = Instance.new("Frame")
@@ -463,14 +453,12 @@ function ScoreBoardUI.init()
 		onBoard(board)
 	end
 
-	-- PC：板の近く（KeyDistance 以内）で G／T（キーは板のタブの札に出す。ProximityPrompt の窓は重なって見にくかったので使わない）
+	-- PC：板の近く（KeyDistance 以内）で T（キーは板のタブの札に出す。ProximityPrompt の窓は重なって見にくかったので使わない）
 	UserInputService.InputBegan:Connect(function(input: InputObject, processed: boolean)
 		if processed or UserInputService:GetFocusedTextBox() ~= nil or not isNearBoard() then
 			return
 		end
-		if input.KeyCode == Config.Keys.BoardStage.Key then
-			selectStage(stageIndex + 1)
-		elseif input.KeyCode == Config.Keys.BoardPeriod.Key then
+		if input.KeyCode == Config.Keys.BoardPeriod.Key then
 			selectPeriod(periodIndex + 1)
 		end
 	end)

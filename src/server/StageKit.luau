@@ -37,6 +37,11 @@ export type DecorSpec = {
 	color: Color3,
 	material: Enum.Material?,
 	transparency: number?,
+	-- true なら、当たり判定のある固い飾り（壊れない足場）。弾とは衝突せず（反射壁と同じ衝突グループ）、衝撃波・破片にも壊されない。
+	-- 建物の破片（大岩など）だけが乗る・ぶつかる
+	solid: boolean?,
+	-- AI 生成メッシュ（MeshPart で作る。shape は無視）。size は最終寸法
+	mesh: { meshId: string, textureId: string?, noFlip: boolean? }?,
 }
 
 -- 重り（破壊対象ではない飾り兼おもり）。attachTo のパーツの子として置き、StageWeld ではない溶接で固定する。
@@ -69,7 +74,8 @@ export type BuildingSpec = {
 
 
 -- 図鑑の収集物の見た目のパーツ。寸法は最終的な stud、cf は足元の中心（地面）からの相対。正面は +Z（発射ライン側）
-export type CollectiblePart = { shape: ShapeName, size: Vector3, cf: CFrame, color: Color3, material: Enum.Material? }
+-- meshId があれば AI 生成メッシュ（MeshPart。shape は無視。textureId は色のテクスチャ）
+export type CollectiblePart = { shape: ShapeName, size: Vector3, cf: CFrame, color: Color3, material: Enum.Material?, meshId: string?, textureId: string? }
 
 -- 収集物の置き場所の候補（ローカル座標。x, z は最終的な stud）。host があれば、そのパーツ（建物 ID ＋パーツ名）の上面に置いて溶接する
 export type CollectibleSpot = { x: number, z: number, kind: "Corner" | "Inside" | "High", host: { building: string, part: string }? }
@@ -106,7 +112,9 @@ function StageKit.addDecor(
 	cf: CFrame,
 	color: Color3,
 	material: Enum.Material?,
-	transparency: number?
+	transparency: number?,
+	solid: boolean?,
+	mesh: { meshId: string, textureId: string?, noFlip: boolean? }?
 )
 	table.insert(b.decor, {
 		name = name,
@@ -117,6 +125,8 @@ function StageKit.addDecor(
 		color = color,
 		material = material,
 		transparency = transparency,
+		solid = solid,
+		mesh = mesh,
 	})
 end
 

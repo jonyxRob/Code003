@@ -466,7 +466,113 @@ end
 -- 破壊・導火線（サーバーが付ける属性を見る）
 -- ============================================================
 
+-- 巨像などの大きな石像（属性 Shatter = かけらの数）が崩れる演出（クライアントだけの見た目）。
+-- 崩れた瞬間に元のメッシュを隠し、同じ体積に石のかけらを並べて、その場で砕け散らせる。かけらは落ちて積もり、足元に砂煙が上がる
+local function shatter(part: BasePart, count: number)
+	local spec = FX.Break.Shatter
+	local size = part.Size
+	local maxDim = math.max(size.X, size.Y, size.Z)
+	local center = part.Position
+
+	-- 見えない判定用の箱（透明なパーツ）には、この画面だけ、かけらがぶつからないようにする
+	-- （箱の上にかけらが乗ったり、箱が消えたときにかけらが落ちたりして、浮いて見えるのを防ぐ）
+	local model = part.Parent
+	if model then
+		for _, sibling in model:GetChildren() do
+			if sibling:IsA("BasePart") and sibling.Transparency >= 1 then
+				sibling.CanCollide = false
+			end
+		end
+	end
+
+	-- 元の見た目（メッシュ）をこの画面だけ隠す
+	for _, child in part:GetChildren() do
+		if child:IsA("MeshPart") then
+			child.LocalTransparencyModifier = 1
+		end
+	end
+
+	-- 崩れた瞬間の砂煙
+	burst(center, {
+		texture = FX.Textures.Smoke,
+		color = ColorSequence.new(spec.DustColor),
+		count = spec.BurstParticles,
+		size = sizeRange(spec.BurstSize),
+		speed = spec.BurstSpeed,
+		lifetime = spec.BurstLifetime,
+		drag = 1.5,
+		transparency = NumberSequence.new(0.25, 1),
+	}, 4)
+
+	-- 落ちている間、パーツから出し続ける砂煙
+	-- （パーツは崩れてすぐ片付くので、砂煙は元の位置に置いた見えない台に付ける）
+	local trailAnchor = newFxPart("CrumbleDust", Enum.PartType.Block, Color3.new())
+	trailAnchor.Transparency = 1
+	trailAnchor.CFrame = CFrame.new(center)
+	local attachment = Instance.new("Attachment")
+	attachment.Parent = trailAnchor
+	local trail = Instance.new("ParticleEmitter")
+	trail.Texture = FX.Textures.Smoke
+	trail.Color = ColorSequence.new(spec.DustColor)
+	trail.Size = sizeRange(spec.TrailSize)
+	trail.Rate = spec.TrailRate
+	trail.Lifetime = spec.TrailLifetime
+	trail.Speed = NumberRange.new(3, 9)
+	trail.SpreadAngle = Vector2.new(180, 180)
+	trail.Drag = 2
+	trail.Transparency = NumberSequence.new(0.35, 1)
+	trail.Parent = attachment
+	task.delay(spec.TrailTime, function()
+		trail.Enabled = false
+	end)
+	Debris:AddItem(trailAnchor, spec.TrailTime + 4)
+
+	-- 石のかけら：パーツの中の点から、その場で砕けて落ちる（この画面だけで動く）
+	for _ = 1, count do
+		local chunk = Instance.new("Part")
+		chunk.Name = "Rubble"
+		local s = maxDim * random:NextNumber(spec.ChunkSize.Min, spec.ChunkSize.Max)
+		chunk.Size = Vector3.new(s, s * random:NextNumber(0.55, 1), s * random:NextNumber(0.6, 1.1))
+		chunk.Material = Enum.Material.Sandstone
+		chunk.Color = spec.ChunkColors[random:NextInteger(1, #spec.ChunkColors)]
+		chunk.CanQuery = false
+		chunk.CanTouch = false
+		local offset = Vector3.new(random:NextNumber(-0.45, 0.45) * size.X, random:NextNumber(-0.45, 0.45) * size.Y, random:NextNumber(-0.45, 0.45) * size.Z)
+		local pos = (part.CFrame * CFrame.new(offset)).Position
+		chunk.CFrame = CFrame.new(pos) * CFrame.Angles(random:NextNumber(0, 6.28), random:NextNumber(0, 6.28), 0)
+		local out = pos - center
+		out = if out.Magnitude > 0.1 then out.Unit else Vector3.yAxis
+		chunk.AssemblyLinearVelocity = out * random:NextNumber(spec.ChunkSpeed.Min, spec.ChunkSpeed.Max)
+		chunk.AssemblyAngularVelocity = Vector3.new(random:NextNumber(-3, 3), random:NextNumber(-3, 3), random:NextNumber(-3, 3))
+		chunk.Parent = Workspace
+		-- 積もったまま残り、最後に小さくなって片付く
+		TweenService:Create(chunk, TweenInfo.new(1, Enum.EasingStyle.Linear, Enum.EasingDirection.In, 0, false, math.max(spec.ChunkLife - 1, 0)), { Size = Vector3.one * 0.2 }):Play()
+		Debris:AddItem(chunk, spec.ChunkLife)
+	end
+
+	-- かけらが落ちて積もるときの、足元の砂煙
+	for i = 1, spec.LandDust do
+		task.delay(0.35 * i, function()
+			burst(Vector3.new(center.X + random:NextNumber(-0.4, 0.4) * size.X, Config.FloorTopY + 1, center.Z + random:NextNumber(-0.4, 0.4) * size.Z), {
+				texture = FX.Textures.Smoke,
+				color = ColorSequence.new(spec.DustColor),
+				count = 40,
+				size = sizeRange(NumberRange.new(14, 30)),
+				speed = NumberRange.new(8, 20),
+				lifetime = NumberRange.new(1.4, 2.4),
+				spread = Vector2.new(180, 25),
+				drag = 2,
+				transparency = NumberSequence.new(0.3, 1),
+			}, 3)
+		end)
+	end
+end
+
 local function onDestroyed(part: BasePart)
+	local shatterCount = part:GetAttribute(ATTR.Shatter)
+	if typeof(shatterCount) == "number" then
+		shatter(part, shatterCount)
+	end
 	local spec = FX.Break
 	local pos = part.Position
 	if hasTag(part, Config.Tags.DestructibleHighValue) then

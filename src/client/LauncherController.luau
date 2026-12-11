@@ -82,6 +82,20 @@ type CatapultParts = {
 }
 local catapult: CatapultParts? = nil
 
+-- 第3弾 Phase B：ステージ4の古代大型バリスタ（見た目だけ。台座・両脇の梁・前の横木・後ろへそる2本の腕と、腕の先から玉の後ろへ引く縄）
+local BALLISTA = C.Ballista
+type BallistaParts = {
+	plate: Part,
+	walls: { Part },
+	rails: { Part },
+	ribs: { Part },
+	cross: Part,
+	limbs: { Part },
+	tips: { Part },
+	strings: { Part },
+}
+local ballista: BallistaParts? = nil
+
 -- 現在のステージの発射台の種類（サーバーがプレイヤーの属性 StageId で知らせる）："Slingshot" | "Cannon" | "Catapult"
 local function launcherKind(): string
 	local stageId = Players.LocalPlayer:GetAttribute("StageId")
@@ -173,6 +187,34 @@ local function createModel()
 		walls = walls,
 		rails = rails,
 		coils = coils,
+	}
+
+	-- 古代大型バリスタ：台座・両脇の壁と梁・補強材・前の横木・腕2本と先の金具・縄2本
+	local bWalls: { Part } = {}
+	local bRails: { Part } = {}
+	local bLimbs: { Part } = {}
+	local bTips: { Part } = {}
+	local bStrings: { Part } = {}
+	local bRibs: { Part } = {}
+	for i = 1, 2 do
+		table.insert(bWalls, newPart(`BallistaWall{i}`, Enum.PartType.Block, Vector3.one, BALLISTA.DarkWoodColor, Enum.Material.Wood, f))
+		table.insert(bRails, newPart(`BallistaRail{i}`, Enum.PartType.Block, Vector3.one, BALLISTA.WoodColor, Enum.Material.Wood, f))
+		table.insert(bLimbs, newPart(`BallistaLimb{i}`, Enum.PartType.Block, Vector3.one, BALLISTA.WoodColor, Enum.Material.Wood, f))
+		table.insert(bTips, newPart(`BallistaTip{i}`, Enum.PartType.Ball, Vector3.one * BALLISTA.TipSize, BALLISTA.BronzeColor, Enum.Material.Metal, f))
+		table.insert(bStrings, newPart(`BallistaString{i}`, Enum.PartType.Block, Vector3.one, BALLISTA.RopeColor, Enum.Material.Fabric, f))
+	end
+	for i = 1, BALLISTA.RibCount do
+		table.insert(bRibs, newPart(`BallistaRib{i}`, Enum.PartType.Block, Vector3.one, BALLISTA.DarkWoodColor, Enum.Material.Wood, f))
+	end
+	ballista = {
+		plate = newPart("BallistaPlate", Enum.PartType.Block, Vector3.one, BALLISTA.DarkWoodColor, Enum.Material.Wood, f),
+		walls = bWalls,
+		rails = bRails,
+		ribs = bRibs,
+		cross = newPart("BallistaCross", Enum.PartType.Block, Vector3.one, BALLISTA.BronzeColor, Enum.Material.Metal, f),
+		limbs = bLimbs,
+		tips = bTips,
+		strings = bStrings,
 	}
 
 	-- 発射前の玉：発射位置に置く
@@ -411,6 +453,71 @@ local function placeCatapult(c: CatapultParts, pose: Pose)
 	end
 end
 
+local function ballistaPartList(c: BallistaParts): { Part }
+	local list: { Part } = { c.plate, c.cross }
+	for _, group in { c.walls, c.rails, c.ribs, c.limbs, c.tips, c.strings } do
+		for _, part in group do
+			table.insert(list, part)
+		end
+	end
+	return list
+end
+
+-- バリスタ：玉は両脇の梁の間。前の横木の両端から腕が後ろへそり、先の金具から縄が玉の後ろへ引き絞られる
+-- （照準中は玉の後ろ。発射後は腕の先の間にまっすぐ張る）
+local function placeBallista(c: BallistaParts, pose: Pose)
+	local dir = pose.dir
+	local launch = pose.launch
+	local floorY = Config.FloorTopY
+	local radius = ballRadius()
+	local right = dir:Cross(Vector3.yAxis).Unit
+	local railOffset = radius + BALLISTA.RailGap + BALLISTA.RailWidth / 2
+	local length = BALLISTA.RailLength
+	local center = launch + dir * (length / 2 - BALLISTA.RailBehind)
+	local flat = Vector3.new(center.X, floorY, center.Z)
+	local frame = CFrame.lookAt(flat, flat + dir)
+	c.plate.Size = Vector3.new(2 * railOffset + BALLISTA.RailWidth, BALLISTA.PlateHeight, length)
+	c.plate.CFrame = frame * CFrame.new(0, BALLISTA.PlateHeight / 2, 0)
+	local wallHeight = launch.Y - floorY - radius * 0.35
+	for i = 1, 2 do
+		local side = if i == 1 then -1 else 1
+		c.walls[i].Size = Vector3.new(BALLISTA.PillarWidth, wallHeight, length * 0.9)
+		c.walls[i].CFrame = frame * CFrame.new(side * railOffset, wallHeight / 2, 0)
+		c.rails[i].Size = Vector3.new(BALLISTA.RailWidth, BALLISTA.RailWidth, length)
+		c.rails[i].CFrame = frame * CFrame.new(side * railOffset, wallHeight + BALLISTA.RailWidth / 2, 0)
+	end
+	for i, rib in c.ribs do
+		local t = (i - 0.5) / #c.ribs
+		rib.Size = Vector3.new(2 * railOffset, BALLISTA.PillarWidth, BALLISTA.PillarWidth)
+		rib.CFrame = frame * CFrame.new(0, wallHeight * 0.35, length * (0.5 - t))
+	end
+	-- 前の横木（青銅の帯）：玉の中心より前
+	local crossOffset = launch + dir * BALLISTA.CrossAhead
+	local crossWidth = 2 * (radius + BALLISTA.LimbOut * 0.45)
+	local crossY = launch.Y - radius * 0.2
+	c.cross.Size = Vector3.new(crossWidth, BALLISTA.CrossThickness, BALLISTA.CrossThickness)
+	c.cross.CFrame = CFrame.lookAt(Vector3.new(crossOffset.X, crossY, crossOffset.Z), Vector3.new(crossOffset.X, crossY, crossOffset.Z) + dir)
+	-- 腕：横木の端から、外へ広がりながら後ろへそる。先の金具から縄
+	local stringEnd = if state == "Aiming"
+		then Vector3.new(launch.X, launch.Y, launch.Z) - dir * (radius + 0.4)
+		else nil
+	for i = 1, 2 do
+		local side = if i == 1 then -1 else 1
+		local from = Vector3.new(crossOffset.X, crossY, crossOffset.Z) + right * (side * crossWidth / 2)
+		local tip = Vector3.new(launch.X, crossY, launch.Z) + dir * (BALLISTA.CrossAhead - BALLISTA.LimbBack) + right * (side * (radius + BALLISTA.LimbOut))
+		local limb = c.limbs[i]
+		local limbLength = (tip - from).Magnitude
+		limb.Size = Vector3.new(BALLISTA.LimbWidth, BALLISTA.LimbWidth, limbLength)
+		limb.CFrame = CFrame.lookAt((from + tip) / 2, tip)
+		c.tips[i].CFrame = CFrame.new(tip)
+		local target = stringEnd or Vector3.new(launch.X, crossY, launch.Z) + dir * (BALLISTA.CrossAhead - BALLISTA.LimbBack)
+		local str = c.strings[i]
+		local strLength = (target - tip).Magnitude
+		str.Size = Vector3.new(BALLISTA.StringWidth, BALLISTA.StringWidth, math.max(strLength, 0.1))
+		str.CFrame = CFrame.lookAt((tip + target) / 2, target)
+	end
+end
+
 local function placeModel(pose: Pose)
 	-- 発射台の種類：スリングショット（町）・大砲（城）・カタパルト（美術館）。使わないものは隠す
 	local kind = launcherKind()
@@ -431,7 +538,17 @@ local function placeModel(pose: Pose)
 			setVisible(catapultPartList(cat), false)
 		end
 	end
-	setVisible(slingshotParts(), kind ~= "Cannon" and kind ~= "Catapult")
+	local bal = ballista
+	if bal then
+		local useBallista = kind == "Ballista"
+		if useBallista then
+			setVisible(ballistaPartList(bal), true)
+			placeBallista(bal, pose)
+		else
+			setVisible(ballistaPartList(bal), false)
+		end
+	end
+	setVisible(slingshotParts(), kind ~= "Cannon" and kind ~= "Catapult" and kind ~= "Ballista")
 
 	local dir = pose.dir
 	local launch = pose.launch
@@ -765,6 +882,8 @@ function LauncherController.getMuzzle(): (Vector3, Vector3)
 		return pose.launch + pose.dir * CANNON.MouthAhead, pose.dir -- 大砲は砲口
 	elseif launcherKind() == "Catapult" then
 		return pose.launch + pose.dir * CATAPULT.CoilFirstAhead, pose.dir -- カタパルトは最初のコイル
+	elseif launcherKind() == "Ballista" then
+		return pose.launch + pose.dir * BALLISTA.CrossAhead, pose.dir -- バリスタは前の横木
 	end
 	return pose.launch + pose.dir * C.ForkAhead, pose.dir
 end
