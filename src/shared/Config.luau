@@ -47,6 +47,16 @@ local STAGES: { Types.StageDef } = {
 			{ StageId = "Stage3_Museum", MinScore = UNLOCK_SCORE },
 		},
 	},
+	-- 第3弾 Phase C：惑星・宇宙基地。古代神殿（ステージ4）でスコア UNLOCK_SCORE 以上を出すと解放される
+	{
+		Id = "Stage5_Planet",
+		BulletStyle = "Rocket",
+		Icon = "🚀",
+		Launcher = "RocketPad",
+		UnlockRequirements = {
+			{ StageId = "Stage4_Temple", MinScore = UNLOCK_SCORE },
+		},
+	},
 }
 
 local Config = {
@@ -153,6 +163,14 @@ local Config = {
 		{ Id = "HieroglyphTablet", Stage = "Stage4_Temple" },
 		{ Id = "SunAmulet", Stage = "Stage4_Temple" },
 		{ Id = "Armillary", Stage = "Stage4_Temple" },
+		{ Id = "AstroHelmet", Stage = "Stage5_Planet" },
+		{ Id = "MoonRock", Stage = "Stage5_Planet" },
+		{ Id = "MiniSatellite", Stage = "Stage5_Planet" },
+		{ Id = "GreenAlien", Stage = "Stage5_Planet" },
+		{ Id = "EnergyCore", Stage = "Stage5_Planet" },
+		{ Id = "MiniRover", Stage = "Stage5_Planet" },
+		{ Id = "StarChart", Stage = "Stage5_Planet" },
+		{ Id = "GoldMedal", Stage = "Stage5_Planet" },
 	},
 	-- 図鑑の収集物。スコア・連鎖・弾や破片の動きには一切関わらない（置き場所を抽選してもランキングが公平なまま）。
 	-- 集まるのは、弾が直接触れたときと、衝撃波（ShockwaveRadius 以内）を受けたときだけ。爆発・破片・崩落では集まらない。
@@ -269,6 +287,71 @@ local Config = {
 		EdgeWallColor = Color3.fromRGB(190, 160, 112),
 		EdgeWallMaterial = Enum.Material.Sandstone,
 	},
+	-- 第3弾 Phase C：ステージ5「惑星・宇宙基地」のアリーナの見た目（寸法・反射壁・発射ラインは町と同じ）
+	PlanetArena = {
+		FloorColor = Color3.fromRGB(128, 104, 96), -- 赤茶けた岩盤
+		FloorMaterial = Enum.Material.Basalt,
+		PathColor = Color3.fromRGB(58, 64, 76), -- 発射ラインから基地へ続く金属の道
+		PathMaterial = Enum.Material.DiamondPlate,
+		PathWidth = 30,
+		PathEndZ = -150,
+		PathTrimColor = Color3.fromRGB(60, 220, 255), -- 道の縁の青い光
+		SandColor = Color3.fromRGB(178, 120, 90), -- 道の両脇の赤い砂
+		SandMaterial = Enum.Material.Sand,
+		SandWidth = 40,
+		-- 反射壁：金属パネルの壁に、光る帯と警告灯
+		WallColor = Color3.fromRGB(70, 78, 92),
+		WallMaterial = Enum.Material.Metal,
+		CapColor = Color3.fromRGB(40, 44, 54),
+		CapHeight = 2.4,
+		CapOverhang = 1.6,
+		PanelColor = Color3.fromRGB(46, 52, 64), -- パネルの暗い帯
+		PanelBandHeight = 7,
+		StripColor = Color3.fromRGB(60, 220, 255), -- 光る帯
+		LampColor = Color3.fromRGB(255, 120, 60), -- 警告灯
+		LampSpacing = 44,
+		LampLightRange = 26,
+		LampLightBrightness = 0.9,
+		LaunchLineColor = Color3.fromRGB(60, 220, 255),
+		-- フィールド（発射ラインより手前の広場）
+		PlazaColor = Color3.fromRGB(138, 114, 104),
+		PlazaMaterial = Enum.Material.Basalt,
+		EdgeWallColor = Color3.fromRGB(62, 68, 80),
+		EdgeWallMaterial = Enum.Material.Metal,
+	},
+	-- 第3弾 Phase C：ステージ5の遠景（赤い荒れ地・岩山・クレーター・巨大な惑星・遠くの基地のドーム）。すべて見た目だけ
+	PlanetScenery = {
+		GroundColor = Color3.fromRGB(156, 102, 76),
+		GroundMaterial = Enum.Material.Basalt,
+		QuayColor = Color3.fromRGB(58, 64, 76),
+		RockCount = 22, -- アリーナの外の岩
+		RockColor = Color3.fromRGB(110, 78, 62),
+		Hills = {
+			{ center = Vector2.new(-700, -300), size = 520 },
+			{ center = Vector2.new(780, -420), size = 600 },
+			{ center = Vector2.new(-1100, -1000), size = 900 },
+			{ center = Vector2.new(1200, -1100), size = 950 },
+			{ center = Vector2.new(0, -1500), size = 1200 },
+			{ center = Vector2.new(-1500, 100), size = 760 },
+			{ center = Vector2.new(1500, 150), size = 800 },
+		},
+		HillColor = Color3.fromRGB(122, 80, 60),
+		HillFarColor = Color3.fromRGB(110, 90, 100),
+		-- 空の巨大な惑星（輪つき）。中心はアリーナの中心からの相対（X, 高さ, Z）
+		Planet = { center = Vector3.new(-380, 520, -1700), size = 900, color = Color3.fromRGB(214, 168, 120), ringColor = Color3.fromRGB(230, 214, 180), ringTilt = 22 },
+		-- 遠くの基地のドーム（半分沈めた球）
+		Domes = {
+			{ center = Vector2.new(-520, -700), size = 120 },
+			{ center = Vector2.new(560, -820), size = 160 },
+			{ center = Vector2.new(260, -520), size = 70 },
+		},
+		DomeColor = Color3.fromRGB(150, 200, 230),
+		Craters = {
+			{ center = Vector2.new(-330, -330), radius = 90 },
+			{ center = Vector2.new(400, -400), radius = 110 },
+		},
+		CraterColor = Color3.fromRGB(86, 58, 46),
+	},
 	-- 第3弾 Phase B：ステージ4の遠景（砂漠・砂丘・ピラミッド・オアシス・ヤシの木）。すべて見た目だけ
 	TempleScenery = {
 		SandColor = Color3.fromRGB(226, 198, 140),
@@ -364,6 +447,20 @@ local Config = {
 	-- 第3弾 Phase A：ステージ3の弾「プラズマ・コア球」（クライアントの見た目だけ。半径・物理・判定は鉄球と同じ）
 	-- 水色に光るネオンのコアに、細い黒い金属のリングを違う角度で交差させて回す
 	-- 第3弾 Phase B：ステージ4の弾「岩」（クライアントの見た目だけ。AI 生成の岩のメッシュを、鉄球の少し外側にかぶせる）
+	-- 第3弾 Phase C：ステージ5のロケット弾（見た目だけ。下の球は見えなくして、飛ぶ向きにロケットを重ねる）
+	RocketBullet = {
+		BodyColor = Color3.fromRGB(236, 238, 245),
+		StripeColor = Color3.fromRGB(220, 50, 40),
+		NoseColor = Color3.fromRGB(220, 50, 40),
+		FinColor = Color3.fromRGB(60, 70, 90),
+		FlameColor = Color3.fromRGB(255, 170, 60),
+		FlameCoreColor = Color3.fromRGB(255, 240, 180),
+		LengthScale = 2.6, -- 球の直径に対するロケットの全長
+		BodyScale = 0.8, -- 球の直径に対する胴の太さ
+		LightColor = Color3.fromRGB(255, 170, 70),
+		LightRange = 30,
+		LightBrightness = 1.4,
+	},
 	RockBullet = {
 		MeshId = "rbxassetid://122746739239894",
 		TextureId = "rbxassetid://82405438340484",
@@ -501,6 +598,7 @@ local Config = {
 	StageCamera = {
 		Stage3_Museum = { AimHeight = 40, AimBack = 70, AimLookZ = -150, AimLookY = 17 },
 		Stage4_Temple = { AimHeight = 38, AimBack = 64, AimLookZ = -160, AimLookY = 14 },
+		Stage5_Planet = { AimHeight = 38, AimBack = 64, AimLookZ = -160, AimLookY = 22 },
 	},
 	Camera = {
 		-- フィールド（発射台をセットする前）：キャラクターの後ろ上空。街が画面の上側、キャラクターが下側に映る
@@ -733,6 +831,26 @@ local Config = {
 		},
 		-- 第3弾 Phase B：ステージ4の発射台「古代大型バリスタ」（見た目だけ）。木の台座・両脇の梁・前の横木・
 		-- 後ろへそる2本の弓の腕（先に青銅の金具）と、腕の先から玉の後ろへ引き絞る太い縄。玉・角度・弾の性能は他と同じ
+		-- 第3弾 Phase C：ステージ5の発射台「ロケット発射台」（見た目だけ）。金属の台・両脇の誘導塔（光る帯）・上の横梁（警告の縞）・
+		-- 玉の後ろの噴射口。玉・角度・弾の性能は他と同じ
+		RocketPad = {
+			MetalColor = Color3.fromRGB(70, 78, 92),
+			DarkColor = Color3.fromRGB(36, 40, 50),
+			StripeColor = Color3.fromRGB(255, 190, 40), -- 警告の縞
+			GlowColor = Color3.fromRGB(60, 220, 255),
+			PadLength = 34,
+			PadBehind = 14, -- 玉の中心より後ろの長さ
+			PlateHeight = 1.1,
+			TowerWidth = 2.6,
+			TowerGap = 3, -- 玉の横の面から塔の内側までの隙間
+			TowerHeightScale = 2.6, -- 塔の高さ（玉の中心の高さに対する倍率）
+			BeamThickness = 2.4,
+			BeamAhead = 6, -- 玉の中心から横梁までの前方距離
+			NozzleCount = 3,
+			NozzleDiameter = 5,
+			NozzleLength = 6,
+			GlowCount = 4, -- 台の縁の光る帯の数
+		},
 		Ballista = {
 			WoodColor = Color3.fromRGB(122, 84, 50),
 			DarkWoodColor = Color3.fromRGB(78, 54, 34),
@@ -775,6 +893,8 @@ local Config = {
 	StageLighting = {
 		Stage3_Museum = { EnvironmentDiffuseScale = 1, EnvironmentSpecularScale = 1 },
 		-- ステージ4：砂漠の午後の暖かい光（空は同じ。太陽の高さと環境光を変える）
+		-- ステージ5：惑星の夜空（星が見えるよう暗めにして、環境光は青みがかった色。ネオンが映える）
+		Stage5_Planet = { ClockTime = 1.5, Brightness = 2.6, ExposureCompensation = 0.4, Ambient = Color3.fromRGB(104, 112, 156), OutdoorAmbient = Color3.fromRGB(150, 160, 210) },
 		Stage4_Temple = { ClockTime = 14.2, Brightness = 2.2, ExposureCompensation = -0.45, Ambient = Color3.fromRGB(90, 76, 60), OutdoorAmbient = Color3.fromRGB(150, 128, 100) },
 	},
 	Lighting = {
@@ -1113,12 +1233,25 @@ local Config = {
 		},
 		Colors = {
 			Panel = Color3.fromRGB(20, 24, 34),
-			PanelTransparency = 0.15,
+			PanelTransparency = 0.04,
 			Text = Color3.fromRGB(255, 255, 255),
 			SubText = Color3.fromRGB(170, 180, 200),
 			Plus = Color3.fromRGB(110, 230, 120),
 			Minus = Color3.fromRGB(240, 110, 100),
 			Best = Color3.fromRGB(255, 210, 60),
+			-- メニューや窓（ステージ選択・図鑑・音量・結果・確認・スコアの上げ方・ショップ）のクリーム色の背景と、その上の文字色。
+			-- 上の Text などは、画面に直接出す文字と色付きボタンの上の文字（白系）
+			Window = {
+				Back = Color3.fromRGB(255, 246, 224),
+				Stroke = Color3.fromRGB(0, 0, 0), -- 窓と左上のボタンの黒い枠線
+				StrokeThickness = 3,
+				Button = Color3.fromRGB(233, 214, 178), -- 窓の中の小さいボタン
+				Text = Color3.fromRGB(66, 46, 30),
+				SubText = Color3.fromRGB(128, 104, 80),
+				Best = Color3.fromRGB(186, 112, 0),
+				Plus = Color3.fromRGB(30, 136, 56),
+				Minus = Color3.fromRGB(196, 52, 40),
+			},
 		},
 		-- ショット中（InFlight〜Settling）の特大リアルタイムスコア（画面上部の中央）
 		-- 画面上部中央のスコア枠（縦並びで固定）：「スコア 12,345」→ その下に「🔗 コンボ ×1.7」。
@@ -1166,11 +1299,11 @@ local Config = {
 			Width = 270,
 			RowHeight = 40,
 			Gap = 8,
-			BackColor = Color3.fromRGB(15, 20, 30),
-			BackTransparency = 0.1,
-			ButtonColor = Color3.fromRGB(60, 75, 100),
-			BarOnColor = Color3.fromRGB(255, 210, 70),
-			BarOffColor = Color3.fromRGB(60, 65, 80),
+			BackColor = Color3.fromRGB(255, 246, 224),
+			BackTransparency = 0.05,
+			ButtonColor = Color3.fromRGB(233, 214, 178),
+			BarOnColor = Color3.fromRGB(230, 130, 20),
+			BarOffColor = Color3.fromRGB(214, 200, 172),
 			MuteOnColor = Color3.fromRGB(200, 70, 70),
 			OffsetY = 10, -- 🔊 ボタンの下端からの隙間
 		},
@@ -1189,16 +1322,16 @@ local Config = {
 			Gap = 8, -- 🔊 との間
 			TextSize = 24,
 			Padding = 12, -- 左右の余白
-			BackColor = Color3.fromRGB(15, 20, 30),
-			BackTransparency = 0.25,
-			TextColor = Color3.fromRGB(255, 215, 80),
+			BackColor = Color3.fromRGB(255, 246, 224),
+			BackTransparency = 0.1,
+			TextColor = Color3.fromRGB(186, 112, 0),
 		},
 		MuteButton = {
 			Size = UDim2.fromOffset(56, 56), -- 左上のボタン（StageSelect.ButtonSize）と同じ
 			Position = UDim2.new(0, 204, 0, 8), -- 3つとも見えているとき。実際の X は見えているボタンの数で詰める（UIController.placeMuteButton）
 			AnchorPoint = Vector2.new(0, 0),
-			Color = Color3.fromRGB(40, 50, 70),
-			Transparency = 0.2,
+			Color = Color3.fromRGB(255, 246, 224),
+			Transparency = 0.1,
 			OnText = "🔊",
 			OffText = "🔇",
 		},
@@ -1225,7 +1358,7 @@ local Config = {
 		EndConfirm = {
 			Size = UDim2.fromOffset(300, 120),
 			Position = UDim2.fromScale(0.5, 0.5),
-			BackColor = Color3.fromRGB(25, 30, 45),
+			BackColor = Color3.fromRGB(255, 246, 224),
 			BackTransparency = 0.1,
 			TitleHeight = 40,
 			ButtonHeight = 44,
@@ -1276,12 +1409,12 @@ local Config = {
 			ScoutPosition = UDim2.new(0, 140, 0, 8), -- その右：収集物の位置確認のカメラ（フィールドだけ）
 			ScoutIcon = "🎥",
 			ScoutActiveColor = Color3.fromRGB(230, 150, 40), -- カメラが動いている間のボタンの色
-			ButtonColor = Color3.fromRGB(40, 50, 70),
-			ButtonTransparency = 0.15,
+			ButtonColor = Color3.fromRGB(255, 246, 224),
+			ButtonTransparency = 0.1,
 			CardSize = Vector2.new(150, 190),
 			CardGap = 14,
-			CardColor = Color3.fromRGB(35, 42, 60),
-			SelectedColor = Color3.fromRGB(255, 210, 60), -- 選択中のステージの縁取り
+			CardColor = Color3.fromRGB(244, 228, 192),
+			SelectedColor = Color3.fromRGB(240, 130, 20), -- 選択中のステージの縁取り
 			LockedTransparency = 0.5,
 			OverlayTransparency = 0.45, -- パネルの後ろの暗い幕
 			PanelTransparency = 0.03, -- ステージ選択・図鑑のパネル（後ろの結果パネルが透けないようにほぼ不透明）
@@ -1297,8 +1430,8 @@ local Config = {
 			TileGap = 8,
 			PanelWidth = 680,
 			PanelHeightScale = 0.8,
-			TileColor = Color3.fromRGB(55, 64, 86),
-			TileCollectedColor = Color3.fromRGB(85, 100, 130),
+			TileColor = Color3.fromRGB(228, 210, 176),
+			TileCollectedColor = Color3.fromRGB(255, 255, 255),
 			SilhouetteColor = Color3.fromRGB(0, 0, 0), -- まだ壊していないもの（ViewportFrame の色を黒にする）
 			SilhouetteTransparency = 0.25,
 			CameraFov = 40,
@@ -1606,6 +1739,8 @@ local Config = {
 		Stage3_Museum = { AssetId = "rbxassetid://85735197482652", Volume = 0.3 }, -- 「DRIFT NIGHT PHONK」（ユーザー指定）
 		-- 仮：ステージ1の曲を少し遅くして流す（本番の曲 ID に差し替える。"rbxassetid://0" で無音）
 		Stage4_Temple = { AssetId = "rbxassetid://1836356253", Volume = 0.3, PlaybackSpeed = 0.9, KeepPitch = true },
+		-- 仮：ステージ2の曲を低く遅く流す（本番の曲 ID に差し替える。"rbxassetid://0" で無音）
+		Stage5_Planet = { AssetId = "rbxassetid://85735197482652", Volume = 0.3, PlaybackSpeed = 0.85, KeepPitch = true },
 		FadeDuration = 0.8, -- ステージを切り替えるときのフェードアウト・フェードインの秒数
 	},
 }

@@ -13,6 +13,7 @@ local Config = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Co
 
 local P = Config.PlasmaBullet
 local R = Config.RockBullet
+local K = Config.RocketBullet
 
 local BulletStyle = {}
 
@@ -27,6 +28,9 @@ local rocks: { [BasePart]: MeshPart } = {}
 local rockState: { [BasePart]: { pos: Vector3, angle: number } } = {}
 local rockTemplate: MeshPart? | boolean = nil
 local rockPending: { [BasePart]: boolean } = {} -- メッシュの読み込み待ち（apply は毎フレーム呼ばれるので、二重に作らない）
+-- ロケット弾：下の球は見えなくして（LocalTransparencyModifier）、飛ぶ向きにロケットの部品を重ねる
+type RocketRig = { parts: { { part: Part, offset: CFrame } }, flame: Part, flameCore: Part, light: PointLight, dir: Vector3 }
+local rockets: { [BasePart]: RocketRig } = {}
 local connection: RBXScriptConnection? = nil
 local startTime = os.clock()
 
@@ -88,7 +92,42 @@ local function update()
 		state.angle += moved / math.max(ball.Size.X / 2, 0.1) * R.SpinRate / 5
 		rock.CFrame = ball.CFrame * CFrame.Angles(state.angle, state.angle * 0.6, 0)
 	end
-	if next(rigs) == nil and next(rocks) == nil and connection then
+	for ball, rocket in rockets do
+		if ball.Parent == nil then
+			rockets[ball] = nil
+			continue
+		end
+		local hidden = ball.Transparency >= 1
+		local velocity = ball.AssemblyLinearVelocity
+		local speed = velocity.Magnitude
+		if speed > 6 then
+			-- 飛ぶ向きへなめらかに向ける
+			rocket.dir = rocket.dir:Lerp(velocity.Unit, 0.35)
+			if rocket.dir.Magnitude < 0.01 then
+				rocket.dir = velocity.Unit
+			end
+		end
+		local dir = rocket.dir.Unit
+		local d = ball.Size.X
+		local frame = CFrame.lookAt(ball.Position, ball.Position + dir)
+		for _, item in rocket.parts do
+			item.part.Transparency = if hidden then 1 else 0
+			item.part.CFrame = frame * item.offset
+		end
+		-- 炎：飛んでいる間だけ、ゆらめく
+		local flying = speed > 6 and not hidden
+		local flick = 0.85 + 0.3 * math.sin(os.clock() * 40)
+		local flameLength = d * K.LengthScale * 0.42 * flick
+		local tail = d * K.LengthScale * 0.5
+		rocket.flame.Transparency = if flying then 0.15 else 1
+		rocket.flame.Size = Vector3.new(flameLength, d * K.BodyScale * 0.8, d * K.BodyScale * 0.8)
+		rocket.flame.CFrame = frame * CFrame.new(0, 0, tail + flameLength / 2) * CFrame.Angles(0, math.rad(90), 0)
+		rocket.flameCore.Transparency = if flying then 0.1 else 1
+		rocket.flameCore.Size = Vector3.new(flameLength * 0.7, d * K.BodyScale * 0.45, d * K.BodyScale * 0.45)
+		rocket.flameCore.CFrame = frame * CFrame.new(0, 0, tail + flameLength * 0.35) * CFrame.Angles(0, math.rad(90), 0)
+		rocket.light.Enabled = flying
+	end
+	if next(rigs) == nil and next(rocks) == nil and next(rockets) == nil and connection then
 		connection:Disconnect()
 		connection = nil
 	end
@@ -121,6 +160,76 @@ local function createRig(ball: BasePart)
 	rigs[ball] = { ball = ball, segments = segments, light = light }
 	if not connection then
 		connection = RunService.RenderStepped:Connect(update)
+	end
+end
+
+local function rocketPart(name: string, shape: Enum.PartType, color: Color3, material: Enum.Material, parent: Instance): Part
+	local part = Instance.new("Part")
+	part.Name = name
+	part.Shape = shape
+	part.Anchored = true
+	part.CanCollide = false
+	part.CanQuery = false
+	part.CanTouch = false
+	part.CastShadow = false
+	part.Color = color
+	part.Material = material
+	part.Size = Vector3.one
+	part.Parent = parent
+	return part
+end
+
+local function createRocket(ball: BasePart)
+	local d = ball.Size.X
+	local length = d * K.LengthScale
+	local width = d * K.BodyScale
+	local parts: { { part: Part, offset: CFrame } } = {}
+	local axis = CFrame.Angles(0, math.rad(90), 0) -- 円柱の軸（X）を前後（Z）に向ける
+	local function add(name: string, shape: Enum.PartType, size: Vector3, offset: CFrame, color: Color3, material: Enum.Material)
+		local part = rocketPart(name, shape, color, material, ball)
+		part.Size = size
+		table.insert(parts, { part = part, offset = offset })
+	end
+	-- 胴（白）・赤い帯・先端の円すい（円柱を重ねる）・尾翼・噴射口
+	add("RocketBody", Enum.PartType.Cylinder, Vector3.new(length * 0.55, width, width), CFrame.new(0, 0, length * 0.05) * axis, K.BodyColor, Enum.Material.SmoothPlastic)
+	add("RocketStripe", Enum.PartType.Cylinder, Vector3.new(length * 0.07, width * 1.04, width * 1.04), CFrame.new(0, 0, length * 0.2) * axis, K.StripeColor, Enum.Material.SmoothPlastic)
+	for k = 1, 3 do
+		local w = width * (1 - k * 0.24)
+		add(`RocketNose{k}`, Enum.PartType.Cylinder, Vector3.new(length * 0.1, w, w), CFrame.new(0, 0, -length * (0.27 + k * 0.1)) * axis, K.NoseColor, Enum.Material.SmoothPlastic)
+	end
+	add("RocketWindow", Enum.PartType.Ball, Vector3.one * (width * 0.36), CFrame.new(0, width * 0.32, -length * 0.08), Color3.fromRGB(80, 220, 255), Enum.Material.Neon)
+	for k = 0, 3 do
+		local a = math.rad(k * 90 + 45)
+		add(`RocketFin{k}`, Enum.PartType.Block, Vector3.new(width * 0.12, width * 0.7, length * 0.22), CFrame.new(math.cos(a) * width * 0.62, math.sin(a) * width * 0.62, length * 0.28) * CFrame.Angles(0, 0, a), K.FinColor, Enum.Material.Metal)
+	end
+	add("RocketNozzle", Enum.PartType.Cylinder, Vector3.new(length * 0.08, width * 0.7, width * 0.7), CFrame.new(0, 0, length * 0.36) * axis, K.FinColor, Enum.Material.Metal)
+	local flame = rocketPart("RocketFlame", Enum.PartType.Cylinder, K.FlameColor, Enum.Material.Neon, ball)
+	local flameCore = rocketPart("RocketFlameCore", Enum.PartType.Cylinder, K.FlameCoreColor, Enum.Material.Neon, ball)
+	local light = Instance.new("PointLight")
+	light.Name = "RocketLight"
+	light.Color = K.LightColor
+	light.Range = K.LightRange
+	light.Brightness = K.LightBrightness
+	light.Enabled = false
+	light.Parent = ball
+	rockets[ball] = { parts = parts, flame = flame, flameCore = flameCore, light = light, dir = Vector3.new(0, 0, -1) }
+	ball.LocalTransparencyModifier = 1
+	if not connection then
+		connection = RunService.RenderStepped:Connect(update)
+	end
+end
+
+local function destroyRocket(ball: BasePart)
+	local rocket = rockets[ball]
+	if rocket then
+		for _, item in rocket.parts do
+			item.part:Destroy()
+		end
+		rocket.flame:Destroy()
+		rocket.flameCore:Destroy()
+		rocket.light:Destroy()
+		rockets[ball] = nil
+		ball.LocalTransparencyModifier = 0
 	end
 end
 
@@ -180,6 +289,17 @@ end
 
 function BulletStyle.apply(ball: BasePart)
 	local style = BulletStyle.current()
+	if style ~= "Rocket" then
+		destroyRocket(ball)
+	end
+	if style == "Rocket" then
+		destroyRig(ball)
+		destroyRock(ball)
+		if not rockets[ball] then
+			createRocket(ball)
+		end
+		return
+	end
 	if style == "Rock" then
 		destroyRig(ball)
 		ball.Color = R.CoreColor

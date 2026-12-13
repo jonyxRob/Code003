@@ -21,6 +21,7 @@ local Config = require(Shared:WaitForChild("Config"))
 local FieldProps = require(script.Parent.FieldProps)
 local MuseumStage = require(script.Parent.MuseumStage)
 local TempleStage = require(script.Parent.TempleStage)
+local PlanetStage = require(script.Parent.PlanetStage)
 
 local StageKit = require(script.Parent.StageKit)
 
@@ -2040,6 +2041,9 @@ end
 for id, design in TempleStage.designs do
 	COLLECTIBLE_DESIGNS[id] = design
 end
+for id, design in PlanetStage.designs do
+	COLLECTIBLE_DESIGNS[id] = design
+end
 
 -- 置き場所の候補（ローカル座標。x, z は最終的な stud）。kind は狙い方の種類（ログ・設計の確認用）。
 -- host があれば、そのパーツ（建物 ID ＋パーツ名）の上面に置いて溶接する（建物と一緒に落ちる）。なければ地面に固定する。
@@ -2076,6 +2080,7 @@ local COLLECTIBLE_SPOTS: { [string]: { CollectibleSpot } } = {
 	},
 	Stage3_Museum = MuseumStage.spots,
 	Stage4_Temple = TempleStage.spots,
+	Stage5_Planet = PlanetStage.spots,
 }
 
 -- ============================================================
@@ -2093,7 +2098,7 @@ local KIND_STYLE: { [DestructibleKind]: { tag: string, color: Color3, material: 
 local ARENA_STYLE = Config.ArenaStyle
 
 -- Phase 9：アリーナと遠景の見た目の種類（寸法・反射壁・発射ラインはどちらも同じ）
-type Theme = "Town" | "Castle" | "Museum" | "Temple"
+type Theme = "Town" | "Castle" | "Museum" | "Temple" | "Planet"
 
 local StageBuilder = {}
 
@@ -2395,8 +2400,9 @@ local function buildField(arena: Instance, theme: Theme)
 	local castle = theme == "Castle"
 	local museum = theme == "Museum"
 	local temple = theme == "Temple"
-	floor.Color = if castle then Config.CastleArena.PlazaColor elseif museum then Config.MuseumArena.PlazaColor elseif temple then Config.TempleArena.PlazaColor else f.PlazaColor
-	floor.Material = if castle then Config.CastleArena.PlazaMaterial elseif museum then Config.MuseumArena.PlazaMaterial elseif temple then Config.TempleArena.PlazaMaterial else f.PlazaMaterial
+	local planet = theme == "Planet"
+	floor.Color = if castle then Config.CastleArena.PlazaColor elseif museum then Config.MuseumArena.PlazaColor elseif temple then Config.TempleArena.PlazaColor elseif planet then Config.PlanetArena.PlazaColor else f.PlazaColor
+	floor.Material = if castle then Config.CastleArena.PlazaMaterial elseif museum then Config.MuseumArena.PlazaMaterial elseif temple then Config.TempleArena.PlazaMaterial elseif planet then Config.PlanetArena.PlazaMaterial else f.PlazaMaterial
 
 	local function invisibleBarrier(name: string, size: Vector3, center: Vector3)
 		local part = newPart(name, size, CFrame.new(center), arena)
@@ -2410,8 +2416,8 @@ local function buildField(arena: Instance, theme: Theme)
 		local part = newPart(name, size, CFrame.new(center), arena)
 		part.Anchored = true
 		part.CanQuery = false
-		part.Color = if castle then Config.CastleArena.EdgeWallColor elseif museum then Config.MuseumArena.EdgeWallColor elseif temple then Config.TempleArena.EdgeWallColor else s.WallColor
-		part.Material = if castle then Config.CastleArena.EdgeWallMaterial elseif museum then Config.MuseumArena.EdgeWallMaterial elseif temple then Config.TempleArena.EdgeWallMaterial else s.WallMaterial
+		part.Color = if castle then Config.CastleArena.EdgeWallColor elseif museum then Config.MuseumArena.EdgeWallColor elseif temple then Config.TempleArena.EdgeWallColor elseif planet then Config.PlanetArena.EdgeWallColor else s.WallColor
+		part.Material = if castle then Config.CastleArena.EdgeWallMaterial elseif museum then Config.MuseumArena.EdgeWallMaterial elseif temple then Config.TempleArena.EdgeWallMaterial elseif planet then Config.PlanetArena.EdgeWallMaterial else s.WallMaterial
 	end
 	local barrierY = floorY + f.BarrierHeight / 2
 	local edgeY = floorY + f.EdgeWallHeight / 2
@@ -2556,8 +2562,8 @@ local function decorateMuseumWall(name: string, center: Vector3, axis: Vector3, 
 end
 
 -- 第3弾 Phase B：神殿の床：発射ラインから巨像の前へ続く参道（縁にラピスラズリ色の線）と、その両脇の砂
-local function buildTempleGrounds(arena: Instance)
-	local T = Config.TempleArena
+local function buildTempleGrounds(arena: Instance, style: any?)
+	local T = style or Config.TempleArena
 	local t = ARENA_STYLE.MarkingThickness
 	local floorY = Config.FloorTopY
 	local zFrom = Config.LaunchLineZ + Config.ArenaRearMargin
@@ -2619,15 +2625,50 @@ local function decorateTempleWall(name: string, center: Vector3, axis: Vector3, 
 	end
 end
 
+-- 第3弾 Phase C：基地の反射壁の見た目：金属パネルの壁の内側に、暗いパネルの帯・青い光る帯・オレンジの警告灯。上に縁の笠。
+-- center・axis・inward は decorateTempleWall と同じ
+local function decoratePlanetWall(name: string, center: Vector3, axis: Vector3, length: number, inward: number, parent: Instance)
+	local T = Config.PlanetArena
+	local wt = Config.WallThickness
+	local floorY = Config.FloorTopY
+	local normal = Vector3.new(-axis.Z, 0, axis.X)
+	local basis = CFrame.fromMatrix(Vector3.zero, axis, Vector3.yAxis, normal)
+	local function at(offset: Vector3): CFrame
+		return CFrame.new(center) * basis * CFrame.new(offset)
+	end
+	local face = inward * (wt / 2 + 0.2)
+	newArenaDecor(`{name}_Cap`, Vector3.new(length, T.CapHeight, wt + T.CapOverhang * 2), at(Vector3.new(0, floorY + Config.WallHeight + T.CapHeight / 2, 0)), T.CapColor, Enum.Material.Metal, parent)
+	for layer = 1, 2 do
+		local y = floorY + 9 + (layer - 1) * 12
+		newArenaDecor(`{name}_Panel{layer}`, Vector3.new(length, T.PanelBandHeight, 0.4), at(Vector3.new(0, y, face)), T.PanelColor, Enum.Material.DiamondPlate, parent)
+		newArenaDecor(`{name}_Strip{layer}`, Vector3.new(length, 0.7, 0.3), at(Vector3.new(0, y + T.PanelBandHeight / 2 + 0.6, face + inward * 0.2)), T.StripColor, Enum.Material.Neon, parent)
+	end
+	local lamps = math.max(1, math.floor(length / T.LampSpacing))
+	for i = 0, lamps - 1 do
+		local x = -length / 2 + (i + 0.5) * (length / lamps)
+		local y = floorY + 25
+		newArenaDecor(`{name}_LampArm`, Vector3.new(0.9, 0.9, 2.6), at(Vector3.new(x, y, inward * (wt / 2 + 1.3))), T.CapColor, Enum.Material.Metal, parent)
+		local lamp = newArenaDecor(`{name}_Lamp`, Vector3.new(2.2, 2.2, 2.2), at(Vector3.new(x, y + 0.6, inward * (wt / 2 + 2.6))), T.LampColor, Enum.Material.Neon, parent)
+		lamp.Shape = Enum.PartType.Ball
+		local light = Instance.new("PointLight")
+		light.Color = T.LampColor
+		light.Range = T.LampLightRange
+		light.Brightness = T.LampLightBrightness
+		light.Parent = lamp
+	end
+end
+
 local function buildArena(theme: Theme): Model
 	local arena = newPersistentContainer("Arena")
 	local s = ARENA_STYLE
 	local castle = theme == "Castle"
 	local museum = theme == "Museum"
 	local temple = theme == "Temple"
+	local planet = theme == "Planet"
 	local C = Config.CastleArena
 	local M = Config.MuseumArena
 	local T = Config.TempleArena
+	local P = Config.PlanetArena
 
 	local halfW = Config.ArenaHalfWidth
 	local wt = Config.WallThickness
@@ -2644,8 +2685,8 @@ local function buildArena(theme: Theme): Model
 		arena
 	)
 	floor.Anchored = true
-	floor.Color = if castle then C.FloorColor elseif museum then M.FloorColor elseif temple then T.FloorColor else s.FloorColor
-	floor.Material = if castle then C.FloorMaterial elseif museum then M.FloorMaterial elseif temple then T.FloorMaterial else s.FloorMaterial
+	floor.Color = if castle then C.FloorColor elseif museum then M.FloorColor elseif temple then T.FloorColor elseif planet then P.FloorColor else s.FloorColor
+	floor.Material = if castle then C.FloorMaterial elseif museum then M.FloorMaterial elseif temple then T.FloorMaterial elseif planet then P.FloorMaterial else s.FloorMaterial
 
 	if castle then
 		buildCastleGrounds(arena)
@@ -2653,6 +2694,8 @@ local function buildArena(theme: Theme): Model
 		buildMuseumGrounds(arena)
 	elseif temple then
 		buildTempleGrounds(arena)
+	elseif planet then
+		buildTempleGrounds(arena, P)
 	else
 		buildRoads(arena)
 	end
@@ -2685,6 +2728,12 @@ local function buildArena(theme: Theme): Model
 			wall.Transparency = M.GlassTransparency
 			wall.Reflectance = M.GlassReflectance
 			decorateMuseumWall(wallName, Vector3.new(side * (halfW + wt / 2), 0, sideMid), Vector3.zAxis, sideLength, arena)
+			continue
+		end
+		if planet then
+			wall.Color = P.WallColor
+			wall.Material = P.WallMaterial
+			decoratePlanetWall(wallName, Vector3.new(side * (halfW + wt / 2), 0, sideMid), Vector3.zAxis, sideLength, side, arena)
 			continue
 		end
 		if temple then
@@ -2734,6 +2783,10 @@ local function buildArena(theme: Theme): Model
 	if castle then
 		backWall.Transparency = 1
 		decorateCastleWall("BackWall", Vector3.new(0, 0, Config.BackWallZ - wt / 2), Vector3.xAxis, 2 * (halfW + wt), arena)
+	elseif planet then
+		backWall.Color = P.WallColor
+		backWall.Material = P.WallMaterial
+		decoratePlanetWall("BackWall", Vector3.new(0, 0, Config.BackWallZ - wt / 2), Vector3.xAxis, 2 * (halfW + wt), 1, arena)
 	elseif temple then
 		backWall.Color = T.WallColor
 		backWall.Material = T.WallMaterial
@@ -2781,7 +2834,7 @@ local function buildArena(theme: Theme): Model
 	marker.CanQuery = false
 	marker.CanTouch = false
 	marker.Material = Enum.Material.Neon
-	marker.Color = if castle then C.LaunchLineColor elseif museum then M.LaunchLineColor elseif temple then T.LaunchLineColor else s.LaunchLineColor
+	marker.Color = if castle then C.LaunchLineColor elseif museum then M.LaunchLineColor elseif temple then T.LaunchLineColor elseif planet then P.LaunchLineColor else s.LaunchLineColor
 
 	return arena
 end
@@ -3236,12 +3289,57 @@ local function buildMuseumBridge(decor: SceneryDecor, centerZ: number, waterY: n
 	end
 end
 
+-- 第3弾 Phase C：惑星の遠景（赤い岩山・クレーター・遠くの基地のドーム・空の巨大な惑星）。見た目だけ
+local function buildPlanetFarScenery(decor: SceneryDecor, centerZ: number, waterY: number, rng: Random)
+	local PS = Config.PlanetScenery
+	local farthest = 0
+	for _, h in PS.Hills do
+		farthest = math.max(farthest, h.center.Magnitude)
+	end
+	for hi, h in PS.Hills do
+		local t = math.clamp(h.center.Magnitude / math.max(1, farthest), 0, 1)
+		local hill = decor(`RockHill{hi}`, Vector3.one * h.size, CFrame.new(h.center.X, waterY - h.size * Config.Scenery.MountainSink, centerZ + h.center.Y), PS.HillColor:Lerp(PS.HillFarColor, t * 0.7), PS.GroundMaterial, false)
+		hill.Shape = Enum.PartType.Ball
+	end
+	-- クレーター：暗い円盤（地面の上に薄く）
+	for ci, c in PS.Craters do
+		local crater = decor(`Crater{ci}`, Vector3.new(0.6, c.radius * 2, c.radius * 2), CFrame.new(c.center.X, waterY + 0.4, centerZ + c.center.Y) * CFrame.Angles(0, 0, math.rad(90)), PS.CraterColor, PS.GroundMaterial, false)
+		crater.Shape = Enum.PartType.Cylinder
+		crater.Size = Vector3.new(0.6, c.radius * 2, c.radius * 2)
+	end
+	-- 遠くの基地：ガラスのドームと、足元の金属の台
+	for di, d in PS.Domes do
+		local base = decor(`FarDomeBase{di}`, Vector3.new(0.8, d.size * 1.1, d.size * 1.1), CFrame.new(d.center.X, waterY + 0.6, centerZ + d.center.Y) * CFrame.Angles(0, 0, math.rad(90)), Config.PlanetArena.WallColor, Enum.Material.Metal, false)
+		base.Shape = Enum.PartType.Cylinder
+		base.Size = Vector3.new(0.8, d.size * 1.1, d.size * 1.1)
+		local dome = decor(`FarDome{di}`, Vector3.one * d.size, CFrame.new(d.center.X, waterY, centerZ + d.center.Y), PS.DomeColor, Enum.Material.Glass, false)
+		dome.Shape = Enum.PartType.Ball
+		dome.Transparency = 0.45
+		local light = Instance.new("PointLight")
+		light.Color = Config.PlanetArena.StripColor
+		light.Range = d.size
+		light.Brightness = 0.8
+		light.Parent = dome
+	end
+	-- 空の巨大な惑星と輪（空に浮かぶ見た目だけの天体）
+	local P = PS.Planet
+	local pc = CFrame.new(P.center.X, P.center.Y, centerZ + P.center.Z)
+	local planet = decor("SkyPlanet", Vector3.one * P.size, pc, P.color, Enum.Material.SmoothPlastic, false)
+	planet.Shape = Enum.PartType.Ball
+	local ring = decor("SkyPlanetRing", Vector3.new(4, P.size * 1.9, P.size * 1.9), pc * CFrame.Angles(0, 0, math.rad(90 + P.ringTilt)), P.ringColor, Enum.Material.SmoothPlastic, false)
+	ring.Shape = Enum.PartType.Cylinder
+	ring.Size = Vector3.new(4, P.size * 1.9, P.size * 1.9)
+	ring.Transparency = 0.35
+end
+
 local function buildScenery(theme: Theme): Model
 	local S = Config.Scenery
 	local CS = Config.CastleScenery
 	local castle = theme == "Castle"
 	local temple = theme == "Temple"
+	local planet = theme == "Planet"
 	local TS = Config.TempleScenery
+	local PS = Config.PlanetScenery
 
 	local scenery = newPersistentContainer("Scenery")
 	local floorY = Config.FloorTopY
@@ -3268,8 +3366,8 @@ local function buildScenery(theme: Theme): Model
 		"Grass",
 		Vector3.new(maxX - minX, landHeight, maxZ - minZ),
 		CFrame.new(0, grassTop - landHeight / 2, (minZ + maxZ) / 2),
-		if castle then CS.GrassColor elseif temple then TS.SandColor else S.GrassColor,
-		if temple then TS.SandMaterial else Enum.Material.Grass,
+		if castle then CS.GrassColor elseif temple then TS.SandColor elseif planet then PS.GroundColor else S.GrassColor,
+		if temple then TS.SandMaterial elseif planet then PS.GroundMaterial else Enum.Material.Grass,
 		true
 	)
 	-- 岸壁：緑地の外周を囲む縁（水面まで落ちる側面。町はコンクリート、城は堀の石垣）
@@ -3277,8 +3375,8 @@ local function buildScenery(theme: Theme): Model
 	local quayHeight = landHeight + 0.1
 	local quayY = grassTop + 0.05 - quayHeight / 2
 	local spanX = maxX - minX + 2 * q
-	local quayColor = if castle then CS.QuayColor elseif temple then TS.QuayColor else S.QuayColor
-	local quayMaterial = if castle then Enum.Material.Slate elseif temple then Enum.Material.Sandstone else Enum.Material.Concrete
+	local quayColor = if castle then CS.QuayColor elseif temple then TS.QuayColor elseif planet then PS.QuayColor else S.QuayColor
+	local quayMaterial = if castle then Enum.Material.Slate elseif temple then Enum.Material.Sandstone elseif planet then Enum.Material.Metal else Enum.Material.Concrete
 	decor("QuayBack", Vector3.new(spanX, quayHeight, q), CFrame.new(0, quayY, minZ - q / 2), quayColor, quayMaterial, true)
 	decor("QuayFront", Vector3.new(spanX, quayHeight, q), CFrame.new(0, quayY, maxZ + q / 2), quayColor, quayMaterial, true)
 	for _, side in { -1, 1 } do
@@ -3295,7 +3393,7 @@ local function buildScenery(theme: Theme): Model
 	-- 緑地の木（アリーナの壁・フィールドの柵より外側の帯に並べる）。城は桜と松を交互に
 	local rng = Random.new(S.Seed)
 	local innerX = Config.ArenaHalfWidth + wt + 6
-	for i = 1, if castle then CS.TreeCount elseif temple then TS.TreeCount else S.TreeCount do
+	for i = 1, if castle then CS.TreeCount elseif temple then TS.TreeCount elseif planet then PS.RockCount else S.TreeCount do
 		local side = if i % 2 == 0 then 1 else -1
 		local x: number
 		local z = rng:NextNumber(minZ + 6, maxZ - 6)
@@ -3305,6 +3403,15 @@ local function buildScenery(theme: Theme): Model
 			x = side * rng:NextNumber(innerX, maxX - 6) -- アリーナの横
 		end
 		local h = rng:NextNumber(6, 10)
+		if planet then
+			-- 赤い岩：大小の岩のかたまり
+			for k = 1, 3 do
+				local rs = rng:NextNumber(4, 10)
+				local rock = decor(`Rock{i}_{k}`, Vector3.one * rs, CFrame.new(x + rng:NextNumber(-5, 5), grassTop + rs * 0.3, z + rng:NextNumber(-5, 5)) * CFrame.Angles(rng:NextNumber(0, 3), rng:NextNumber(0, 3), 0), PS.RockColor, Enum.Material.Slate, true)
+				rock.Shape = Enum.PartType.Ball
+			end
+			continue
+		end
 		if temple then
 			-- ヤシの木：細い幹と、放射状に垂れる葉
 			local th = h + 6
@@ -3347,11 +3454,11 @@ local function buildScenery(theme: Theme): Model
 				`Water{ix}_{iz}`,
 				Vector3.new(tileX, 2, tileZ),
 				CFrame.new((ix - halfX) * tileX, waterY - 1, centerZ + (iz - halfZ) * tileZ),
-				if castle then CS.WaterColor elseif temple then TS.GroundColor else S.WaterColor,
-				if temple then TS.SandMaterial else Enum.Material.SmoothPlastic,
+				if castle then CS.WaterColor elseif temple then TS.GroundColor elseif planet then PS.GroundColor else S.WaterColor,
+				if temple then TS.SandMaterial elseif planet then PS.GroundMaterial else Enum.Material.SmoothPlastic,
 				false
 			)
-			water.Reflectance = if temple then 0 else S.WaterReflectance
+			water.Reflectance = if temple or planet then 0 else S.WaterReflectance
 		end
 	end
 
@@ -3361,6 +3468,10 @@ local function buildScenery(theme: Theme): Model
 	end
 	if temple then
 		buildTempleFarScenery(decor, centerZ, waterY, rng)
+		return finishScenery(scenery, theme)
+	end
+	if planet then
+		buildPlanetFarScenery(decor, centerZ, waterY, rng)
 		return finishScenery(scenery, theme)
 	end
 
@@ -3480,6 +3591,13 @@ local STAGE_RECIPES: { [string]: StageRecipe } = {
 	Stage4_Temple = {
 		theme = "Temple",
 		layout = TempleStage.layout,
+		groundAt = function(_x: number, _z: number): number
+			return Config.FloorTopY
+		end,
+	},
+	Stage5_Planet = {
+		theme = "Planet",
+		layout = PlanetStage.layout,
 		groundAt = function(_x: number, _z: number): number
 			return Config.FloorTopY
 		end,

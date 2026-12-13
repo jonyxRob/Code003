@@ -17,7 +17,7 @@ local StageUI = require(script.Parent.StageUI)
 local SoundUI = {}
 
 local P = Config.UI.SoundPanel
-local COLORS = Config.UI.Colors
+local COLORS = Config.UI.Colors.Window -- 音量の窓（クリーム色の背景）の上の文字色
 
 type Row = { bars: { Frame }, value: TextLabel }
 
@@ -217,6 +217,7 @@ function SoundUI.init(screenGui: ScreenGui, anchor: GuiObject, changed: () -> ()
 	p.Visible = false
 	p.ZIndex = 5
 	addCorner(p, UDim.new(0, 12))
+	StageUI.border(p)
 	local scale = Instance.new("UIScale")
 	scale.Parent = p
 	p.Parent = screenGui

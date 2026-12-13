@@ -46,6 +46,7 @@ local UIController = {}
 
 local UI = Config.UI
 local COLORS = UI.Colors
+local WINDOW = UI.Colors.Window -- メニューや窓の背景と、その上の文字色
 local LABELS = UI.Labels
 
 local mainButton: TextButton? = nil
@@ -145,10 +146,11 @@ local function newPanel(name: string, height: number, parent: Instance): Frame
 	panel.AutomaticSize = Enum.AutomaticSize.Y -- 高さは中身（行数）に合わせる。height は上限
 	panel.Position = spec.Position
 	panel.AnchorPoint = Vector2.new(0.5, 0.5)
-	panel.BackgroundColor3 = COLORS.Panel
+	panel.BackgroundColor3 = WINDOW.Back
 	panel.BackgroundTransparency = COLORS.PanelTransparency
 	panel.Visible = false
 	addCorner(panel, UDim.new(0, 16))
+	StageUI.border(panel)
 	local constraint = Instance.new("UISizeConstraint")
 	constraint.MaxSize = Vector2.new(spec.MaxWidth, height)
 	constraint.Parent = panel
@@ -174,7 +176,7 @@ local function newRow(panel: Frame, order: number, icon: string, value: string, 
 	row.LayoutOrder = order
 	row.BackgroundTransparency = 1
 	row.Size = UDim2.new(1, 0, 0, UI.ResultPanel.RowHeight)
-	local iconLabel = newLabel("Icon", icon, COLORS.SubText, row)
+	local iconLabel = newLabel("Icon", icon, WINDOW.SubText, row)
 	iconLabel.Size = UDim2.new(0.5, 0, 1, 0)
 	iconLabel.TextXAlignment = Enum.TextXAlignment.Left
 	local valueLabel = newLabel("Value", value, valueColor, row)
@@ -473,10 +475,11 @@ local function createScoreGuide(gui: ScreenGui)
 	panel.Position = spec.Position
 	panel.Size = UDim2.new(0, spec.Width, 0, 0)
 	panel.AutomaticSize = Enum.AutomaticSize.Y
-	panel.BackgroundColor3 = COLORS.Panel
-	panel.BackgroundTransparency = 0.35
+	panel.BackgroundColor3 = WINDOW.Back
+	panel.BackgroundTransparency = 0.1
 	panel.Visible = false
 	addCorner(panel, UDim.new(0, 12))
+	StageUI.border(panel)
 	local padding = Instance.new("UIPadding")
 	padding.PaddingTop = UDim.new(0, 6)
 	padding.PaddingBottom = UDim.new(0, 6)
@@ -494,7 +497,7 @@ local function createScoreGuide(gui: ScreenGui)
 	title.Size = UDim2.new(1, 0, 0, spec.TitleHeight)
 	title.Font = Enum.Font.GothamBlack
 	title.TextSize = spec.TitleTextSize
-	title.TextColor3 = COLORS.Best
+	title.TextColor3 = WINDOW.Best
 	title.TextXAlignment = Enum.TextXAlignment.Left
 	title.Activated:Connect(function()
 		local body = guideBody
@@ -516,7 +519,7 @@ local function createScoreGuide(gui: ScreenGui)
 		local text = Locale.get(row.Key)
 		text = text:gsub("{golden}", formatNumber(Config.GoldenBonus))
 		text = text:gsub("{comboMax}", string.format("%.1f", Config.ComboMax))
-		local label = newLabel(`Row{i}`, `{row.Icon} {text}`, COLORS.Text, body)
+		local label = newLabel(`Row{i}`, `{row.Icon} {text}`, WINDOW.Text, body)
 		label.LayoutOrder = i
 		label.TextScaled = false
 		label.TextSize = spec.TextSize
@@ -862,7 +865,8 @@ function UIController.init(callbacks: Callbacks): ScreenGui
 		frame.Visible = false
 		frame.ZIndex = 20
 		addCorner(frame, UDim.new(0, 14))
-		local title = newLabel("Title", Locale.get("EndConfirmTitle"), COLORS.Text, frame)
+		StageUI.border(frame)
+		local title = newLabel("Title", Locale.get("EndConfirmTitle"), WINDOW.Text, frame)
 		title.Size = UDim2.new(1, -20, 0, spec.TitleHeight)
 		title.Position = UDim2.fromOffset(10, 8)
 		title.ZIndex = 21
@@ -979,6 +983,7 @@ function UIController.init(callbacks: Callbacks): ScreenGui
 	muteButton.BackgroundTransparency = muteSpec.Transparency
 	muteButton.TextColor3 = COLORS.Text
 	addCorner(muteButton, UDim.new(0, 12)) -- 左上のボタンと同じ形
+	StageUI.border(muteButton)
 	local mutePadding = Instance.new("UIPadding")
 	mutePadding.PaddingTop = UDim.new(0, 8)
 	mutePadding.PaddingBottom = UDim.new(0, 8)
@@ -1051,6 +1056,7 @@ function UIController.init(callbacks: Callbacks): ScreenGui
 	coin.Size = UDim2.fromOffset(0, coinSpec.Height)
 	coin.Visible = false
 	addCorner(coin, UDim.new(0.5, 0))
+	StageUI.border(coin)
 	local coinPad = Instance.new("UIPadding")
 	coinPad.PaddingLeft = UDim.new(0, coinSpec.Padding)
 	coinPad.PaddingRight = UDim.new(0, coinSpec.Padding)
@@ -1224,15 +1230,15 @@ function UIController.showShotResult(result: Types.ShotResult)
 	local shotIndex = num(result.shotIndex)
 	-- 「新記録」は、そのプレイの2発目以降で、それまでのベストを超えたときだけ（1発目は比べる相手がないので、必ず isBest になるが出さない）
 	lastShotBest = result.isBest == true and shotIndex >= 2
-	newRow(panel, 1, shotLabel(shotIndex), if lastShotBest then `{LABELS.NewBest} {Locale.get("RowNewBest")}` else "", COLORS.Best)
-	newRow(panel, 2, `{LABELS.Destruction} {Locale.get("RowDestruction")}`, formatNumber(num(b.destruction)), COLORS.Text)
-	newRow(panel, 3, `{LABELS.Chain} {Locale.get("RowChain")}`, formatNumber(num(b.chain)), COLORS.Text)
-	newRow(panel, 4, `{LABELS.Physics} {Locale.get("RowPhysics")}`, formatNumber(num(b.physics)), COLORS.Text)
-	newRow(panel, 5, `{LABELS.Target} {Locale.get("RowTarget")}`, formatNumber(num(b.target)), COLORS.Text)
-	newRow(panel, 6, `{LABELS.Total} {Locale.get("RowTotal")}`, formatNumber(total), COLORS.Best)
+	newRow(panel, 1, shotLabel(shotIndex), if lastShotBest then `{LABELS.NewBest} {Locale.get("RowNewBest")}` else "", WINDOW.Best)
+	newRow(panel, 2, `{LABELS.Destruction} {Locale.get("RowDestruction")}`, formatNumber(num(b.destruction)), WINDOW.Text)
+	newRow(panel, 3, `{LABELS.Chain} {Locale.get("RowChain")}`, formatNumber(num(b.chain)), WINDOW.Text)
+	newRow(panel, 4, `{LABELS.Physics} {Locale.get("RowPhysics")}`, formatNumber(num(b.physics)), WINDOW.Text)
+	newRow(panel, 5, `{LABELS.Target} {Locale.get("RowTarget")}`, formatNumber(num(b.target)), WINDOW.Text)
+	newRow(panel, 6, `{LABELS.Total} {Locale.get("RowTotal")}`, formatNumber(total), WINDOW.Best)
 	-- 自己ベスト（このショットより前のベスト）との差。1発目は比べる相手がないので表示しない
 	if shotIndex > 1 then
-		newRow(panel, 7, `{LABELS.Best} {Locale.get("RowVsBest")}`, signed(diff), if diff >= 0 then COLORS.Plus else COLORS.Minus)
+		newRow(panel, 7, `{LABELS.Best} {Locale.get("RowVsBest")}`, signed(diff), if diff >= 0 then WINDOW.Plus else WINDOW.Minus)
 	end
 
 	panel.Visible = currentState == "ShotResult"
@@ -1248,11 +1254,11 @@ function UIController.showPlayResult(result: Types.PlayResult)
 	clearRows(panel)
 
 	local bestIndex = num(result.bestShotIndex)
-	newRow(panel, 1, `{LABELS.Best} {Locale.get("RowBest")} {shotLabel(bestIndex)}`, formatNumber(num(result.bestTotal)), COLORS.Best)
+	newRow(panel, 1, `{LABELS.Best} {Locale.get("RowBest")} {shotLabel(bestIndex)}`, formatNumber(num(result.bestTotal)), WINDOW.Best)
 	if typeof(result.shots) == "table" then
 		for i, shot in result.shots do
 			local index = num(shot.shotIndex)
-			newRow(panel, 1 + i, shotLabel(index), formatNumber(num(shot.breakdown.total)), if index == bestIndex then COLORS.Best else COLORS.Text)
+			newRow(panel, 1 + i, shotLabel(index), formatNumber(num(shot.breakdown.total)), if index == bestIndex then WINDOW.Best else WINDOW.Text)
 		end
 	end
 
@@ -1261,16 +1267,16 @@ function UIController.showPlayResult(result: Types.PlayResult)
 	if typeof(stageId) == "string" then
 		local isNew = result.newRecord == true
 		local recordIcon = `{StageUI.stageIcon(stageId)} {LABELS.NewBest}{if isNew then ` {Locale.get("RowNewBest")}` else ""}`
-		newRow(panel, 90, recordIcon, formatNumber(num(result.stageBest)), if isNew then COLORS.Plus else COLORS.Best)
+		newRow(panel, 90, recordIcon, formatNumber(num(result.stageBest)), if isNew then WINDOW.Plus else WINDOW.Best)
 		local p = StageUI.getProfile()
 		local info = if p and p.stageId == stageId then p.ranks[stageId] else nil
 		finalRankStage = stageId
-		finalRankLabel = newRow(panel, 91, `{UI.StageSelect.RankIcon} {Locale.get("RowRanking")}`, StageUI.rankText(info), COLORS.Text)
+		finalRankLabel = newRow(panel, 91, `{UI.StageSelect.RankIcon} {Locale.get("RowRanking")}`, StageUI.rankText(info), WINDOW.Text)
 		-- このプレイで図鑑に新しく登録した収集物の数（0 のときも出す）
 		local newFinds = num(result.newCatalogCount)
-		newRow(panel, 92, `{UI.StageSelect.CatalogIcon} {Locale.get("RowCatalogNew")}`, `+{newFinds}`, if newFinds > 0 then COLORS.Plus else COLORS.Text)
+		newRow(panel, 92, `{UI.StageSelect.CatalogIcon} {Locale.get("RowCatalogNew")}`, `+{newFinds}`, if newFinds > 0 then WINDOW.Plus else WINDOW.Text)
 		-- 獲得コイン（ベストショットの 1/1000。Config.Data.ScorePerCoin）
-		newRow(panel, 93, `{UI.StageSelect.CoinIcon} {Locale.get("RowCoins")}`, `+{formatNumber(num(result.coinsEarned))}`, COLORS.Best)
+		newRow(panel, 93, `{UI.StageSelect.CoinIcon} {Locale.get("RowCoins")}`, `+{formatNumber(num(result.coinsEarned))}`, WINDOW.Best)
 		-- このプレイで新しく解放されたステージ（ステージのアイコンを並べる）
 		local unlocked = result.newUnlockedStages
 		if typeof(unlocked) == "table" and #unlocked > 0 then
@@ -1278,7 +1284,7 @@ function UIController.showPlayResult(result: Types.PlayResult)
 			for _, id in unlocked do
 				table.insert(icons, StageUI.stageIcon(id))
 			end
-			newRow(panel, 94, `{UI.StageSelect.UnlockIcon} {Locale.get("RowNewUnlock")}`, table.concat(icons, " "), COLORS.Plus)
+			newRow(panel, 94, `{UI.StageSelect.UnlockIcon} {Locale.get("RowNewUnlock")}`, table.concat(icons, " "), WINDOW.Plus)
 		end
 	else
 		finalRankLabel = nil

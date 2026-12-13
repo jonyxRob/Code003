@@ -1,5 +1,6 @@
 {
   "name": "DestructionScoreAttack",
+  "servePort": 34874,
   "tree": {
     "$className": "DataModel",
     "Workspace": {

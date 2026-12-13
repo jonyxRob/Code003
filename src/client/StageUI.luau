@@ -25,6 +25,7 @@ local UI = Config.UI
 local S = UI.StageSelect
 local CAT = UI.Catalog
 local COLORS = UI.Colors
+local WINDOW = UI.Colors.Window -- メニューや窓の背景と、その上の文字色
 
 local profile: Types.PublicProfile? = nil
 local currentState: Types.SessionState = "Idle"
@@ -75,6 +76,16 @@ local function newLabel(name: string, text: string, color: Color3, parent: Insta
 	return label
 end
 
+-- 窓やボタンのまわりの黒い枠線（文字ではなく外形に付ける）。UIController・SoundUI・ShopUI も使う
+function StageUI.border(target: GuiObject)
+	local stroke = Instance.new("UIStroke")
+	stroke.Name = "Border"
+	stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	stroke.Color = WINDOW.Stroke
+	stroke.Thickness = WINDOW.StrokeThickness
+	stroke.Parent = target
+end
+
 -- PC（キーボードあり）だけ、ボタンの右上の角に対応するキー（Config.Keys の Label）を小さく出す。
 -- pad はボタンの UIPadding（その分外へずらす）。UIController も使う
 function StageUI.keyBadge(button: GuiObject, text: string, pad: number?): TextLabel?
@@ -112,9 +123,10 @@ local function newBlockingPanel(name: string, parent: Instance): TextButton
 	panel.AutoButtonColor = false
 	panel.AnchorPoint = Vector2.new(0.5, 0.5)
 	panel.Position = UDim2.fromScale(0.5, 0.5)
-	panel.BackgroundColor3 = COLORS.Panel
+	panel.BackgroundColor3 = WINDOW.Back
 	panel.BackgroundTransparency = S.PanelTransparency
 	addCorner(panel, UDim.new(0, 16))
+	StageUI.border(panel)
 	panel.Parent = parent
 	return panel
 end
@@ -216,7 +228,7 @@ local function rebuildStageCards()
 			child:Destroy()
 		end
 	end
-	local coins = newLabel("Coins", `{S.CoinIcon} {formatNumber(p.coins)}`, COLORS.Best, panel)
+	local coins = newLabel("Coins", `{S.CoinIcon} {formatNumber(p.coins)}`, WINDOW.Best, panel)
 	coins.Size = UDim2.new(1, -60, 0, 32)
 	coins.Position = UDim2.fromOffset(14, 8)
 	coins.TextXAlignment = Enum.TextXAlignment.Left
@@ -243,20 +255,20 @@ local function rebuildStageCards()
 		stroke.Enabled = selected
 		stroke.Parent = card
 
-		local icon = newLabel("Icon", stage.Icon, COLORS.Text, card)
+		local icon = newLabel("Icon", stage.Icon, WINDOW.Text, card)
 		icon.Size = UDim2.new(1, 0, 0, h * 0.45)
 		icon.Position = UDim2.fromOffset(0, 6)
 		if unlocked then
 			local best = p.bestScores[stage.Id] or 0
-			local bestLabel = newLabel("Best", `{UI.Labels.Best} {formatNumber(best)}`, COLORS.Best, card)
+			local bestLabel = newLabel("Best", `{UI.Labels.Best} {formatNumber(best)}`, WINDOW.Best, card)
 			bestLabel.Size = UDim2.new(1, -12, 0, h * 0.18)
 			bestLabel.Position = UDim2.new(0, 6, 0, h * 0.5)
-			local rankLabel = newLabel("Rank", `{S.RankIcon} {if best > 0 then StageUI.rankText(p.ranks[stage.Id]) else "—"}`, COLORS.Text, card)
+			local rankLabel = newLabel("Rank", `{S.RankIcon} {if best > 0 then StageUI.rankText(p.ranks[stage.Id]) else "—"}`, WINDOW.Text, card)
 			rankLabel.Size = UDim2.new(1, -12, 0, h * 0.16)
 			rankLabel.Position = UDim2.new(0, 6, 0, h * 0.72)
 		else
 			-- 解放条件の進み具合：「🔒」と、条件ごとに「🏛 420,000 / 500,000」（満たしたものは ✅）
-			local lock = newLabel("Lock", S.LockIcon, COLORS.Text, card)
+			local lock = newLabel("Lock", S.LockIcon, WINDOW.Text, card)
 			lock.Size = UDim2.new(1, -12, 0, h * 0.16)
 			lock.Position = UDim2.new(0, 6, 0, h * 0.48)
 			local rows = StageUnlock.progress(stage.Id, p.bestScores)
@@ -264,7 +276,7 @@ local function rebuildStageCards()
 			for r, req in rows do
 				local def = StageUnlock.getDef(req.stageId)
 				local text = `{if def then def.Icon else "?"} {formatNumber(req.score)} / {formatNumber(req.minScore)}{if req.met then " ✅" else ""}`
-				local row = newLabel("Requirement", text, if req.met then COLORS.Best else COLORS.Text, card)
+				local row = newLabel("Requirement", text, if req.met then WINDOW.Best else WINDOW.Text, card)
 				row.Size = UDim2.new(1, -12, 0, rowHeight)
 				row.Position = UDim2.new(0, 6, 0, h * 0.64 + (r - 1) * rowHeight)
 			end
@@ -376,7 +388,7 @@ local function buildCatalogContent()
 	local order = 0
 	for _, stage in Config.Stages do
 		order += 1
-		local header = newLabel(`Header_{stage.Id}`, stage.Icon, COLORS.Best, scroll)
+		local header = newLabel(`Header_{stage.Id}`, stage.Icon, WINDOW.Best, scroll)
 		header.LayoutOrder = order
 		header.Size = UDim2.new(1, 0, 0, 34)
 		header.TextXAlignment = Enum.TextXAlignment.Left
@@ -497,6 +509,7 @@ function StageUI.init(screenGui: ScreenGui, cb: Callbacks)
 		button.TextColor3 = COLORS.Text
 		button.Visible = false
 		addCorner(button, UDim.new(0, 12))
+		StageUI.border(button)
 		local padding = Instance.new("UIPadding")
 		padding.PaddingTop = UDim.new(0, 6)
 		padding.PaddingBottom = UDim.new(0, 6)
@@ -510,7 +523,7 @@ function StageUI.init(screenGui: ScreenGui, cb: Callbacks)
 	-- 左上：ステージ（現在のアイコン）と図鑑
 	local sb = cornerButton("StageButton", "?", S.StagePosition)
 	sb.Activated:Connect(openStagePanel)
-	local swap = newLabel("Swap", "⇄", COLORS.Best, sb)
+	local swap = newLabel("Swap", "⇄", WINDOW.Best, sb)
 	swap.Size = UDim2.fromOffset(18, 18)
 	swap.AnchorPoint = Vector2.new(1, 1)
 	swap.Position = UDim2.new(1, 4, 1, 4)
@@ -604,7 +617,7 @@ function StageUI.init(screenGui: ScreenGui, cb: Callbacks)
 	local cp = newBlockingPanel("CatalogPanel", co)
 	cp.ZIndex = 21
 	closeButton(cp, closeCatalog)
-	local title = newLabel("Title", S.CatalogIcon, COLORS.Best, cp)
+	local title = newLabel("Title", S.CatalogIcon, WINDOW.Best, cp)
 	title.Size = UDim2.new(1, -70, 0, 36)
 	title.Position = UDim2.fromOffset(14, 8)
 	title.TextXAlignment = Enum.TextXAlignment.Left

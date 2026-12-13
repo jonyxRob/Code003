@@ -92,21 +92,22 @@ function ShopUI.init(screenGui: ScreenGui)
 	panel.AnchorPoint = Vector2.new(0.5, 0.5)
 	panel.Position = UDim2.fromScale(0.5, 0.5)
 	panel.Size = UDim2.fromOffset(420, 240)
-	panel.BackgroundColor3 = Config.FieldProps.ScoreBoard.BoardColor
+	panel.BackgroundColor3 = COLORS.Window.Back
 	panel.ZIndex = 21
 	addCorner(panel, UDim.new(0, 16))
+	StageUI.border(panel)
 	local scale = Instance.new("UIScale")
 	scale.Parent = panel
 	panel.Parent = o
 
-	local title = newLabel("Title", `🛒 {Locale.get("ShopTitle")}`, COLORS.Best, panel)
+	local title = newLabel("Title", `🛒 {Locale.get("ShopTitle")}`, COLORS.Window.Best, panel)
 	title.Font = Enum.Font.GothamBlack
 	title.Size = UDim2.new(1, -80, 0, 48)
 	title.Position = UDim2.fromOffset(20, 16)
 	title.TextXAlignment = Enum.TextXAlignment.Left
 	title.ZIndex = 22
 
-	local body = newLabel("Body", Locale.get("ShopComingSoon"), COLORS.Text, panel)
+	local body = newLabel("Body", Locale.get("ShopComingSoon"), COLORS.Window.Text, panel)
 	body.Size = UDim2.new(1, -40, 0, 40)
 	body.Position = UDim2.fromOffset(20, 110)
 	body.ZIndex = 22
