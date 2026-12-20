@@ -141,7 +141,7 @@ local function createVisuals()
 	folder.Parent = camera
 
 	local av = Config.AimVisual
-	for i = 1, Config.PredictionReflections + 1 do
+	for i = 1, Config.MaxPredictionReflections + 1 do
 		table.insert(segments, newVisualPart(`PredictSegment{i}`, av.LineColor, av.LineTransparency, folder))
 	end
 
@@ -282,7 +282,7 @@ local function drawAim()
 
 	-- 予測線（弾の中心の経路を床の少し上に描く）
 	refreshPredictParams()
-	local path = Reflection.predictPath(origin, aimAngle, predictParams)
+	local path = Reflection.predictPath(origin, aimAngle, predictParams, Config.StagePredictionReflections(Players.LocalPlayer:GetAttribute("StageId")))
 	for i, seg in segments do
 		local a = path.points[i]
 		local b = path.points[i + 1]
@@ -430,6 +430,8 @@ local function updateShownBullets(dt: number)
 	-- 壁のみを対象にする：サーバーの弾は建物を壊しながら進み、向きが変わるのは壁反射のときだけなので、
 	-- 壁だけで再現した経路がサーバーの弾と一致する（建物で止まった場合は、サーバーの弾が消えた時点で表示も消える）
 	local params = wallOnlyParams()
+	local stageId = Players.LocalPlayer:GetAttribute("StageId")
+	local maxReflections = Config.StageMaxReflections(stageId)
 	for i = #shownBullets, 1, -1 do
 		local sb = shownBullets[i]
 		sb.age += dt
@@ -441,13 +443,13 @@ local function updateShownBullets(dt: number)
 		sb.reflections += result.reflections
 		local reflected = onReflect
 		local contact = result.contact
-		if reflected and result.reflections > 0 and contact and sb.reflections <= Config.MaxReflections then
+		if reflected and result.reflections > 0 and contact and sb.reflections <= maxReflections then
 			reflected(contact, sb.reflections)
 		end
-		if result.endedBy ~= nil or sb.reflections > Config.MaxReflections then
+		if result.endedBy ~= nil or sb.reflections > maxReflections then
 			finished = true
 		end
-		if sb.age > Config.BulletMaxLifetime then
+		if sb.age > Config.StageBulletMaxLifetime(stageId) then
 			finished = true
 		end
 
@@ -856,7 +858,7 @@ function AimController.requestFire()
 	print(`[Aim] fire sent: x={string.format("%.2f", aimX)} angle={string.format("%.2f", aimAngle)}`)
 	-- 確認用：発射時点の予測経路の1回目の反射点（サーバーの reflect #1 と比べる）
 	refreshPredictParams()
-	local path = Reflection.predictPath(ArenaClient.toWorld(Vector3.new(aimX, Config.BulletFlightY, Config.LaunchLineZ)), aimAngle, predictParams)
+	local path = Reflection.predictPath(ArenaClient.toWorld(Vector3.new(aimX, Config.BulletFlightY, Config.LaunchLineZ)), aimAngle, predictParams, Config.StagePredictionReflections(Players.LocalPlayer:GetAttribute("StageId")))
 	if path.reflections >= 1 then
 		local p = path.points[2]
 		print(`[Aim] predicted reflect #1 at X={string.format("%.2f", p.X)} Z={string.format("%.2f", p.Z)}`)

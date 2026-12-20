@@ -20,6 +20,8 @@ type BulletState = {
 	speed: number,
 	age: number,
 	reflections: number,
+	maxReflections: number,
+	maxLifetime: number,
 	reflectTimes: { number }, -- 直近の反射時刻（停滞判定用）
 	stallTime: number,
 	lastPosition: Vector3,
@@ -104,7 +106,7 @@ local function updateBullet(state: BulletState, dt: number)
 		return
 	end
 	state.age += dt
-	if state.age > Config.BulletMaxLifetime then
+	if state.age > state.maxLifetime then
 		endBullet(state, "Lifetime")
 		return
 	end
@@ -175,7 +177,7 @@ local function updateBullet(state: BulletState, dt: number)
 		)
 		state.reflections += reflectionsThisFrame
 		state.part:SetAttribute(Config.Attributes.Reflections, state.reflections) -- Phase 9：隅の収集物の判定用
-		if state.reflections > Config.MaxReflections then
+		if state.reflections > state.maxReflections then
 			endBullet(state, "MaxReflections")
 			return
 		end
@@ -252,6 +254,8 @@ function BulletService.fire(player: Player, x: number, angleDeg: number, onEnded
 		speed = Config.BulletSpeed,
 		age = 0,
 		reflections = 0,
+		maxReflections = Config.StageMaxReflections(player:GetAttribute("StageId")),
+		maxLifetime = Config.StageBulletMaxLifetime(player:GetAttribute("StageId")),
 		reflectTimes = {},
 		stallTime = 0,
 		lastPosition = origin,

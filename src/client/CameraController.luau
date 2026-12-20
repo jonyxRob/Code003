@@ -59,7 +59,19 @@ local shakeAmplitude = 0
 local punchElapsed: number? = nil -- FOV のズームイン演出の経過時間（演出中だけ数値）
 local random = Random.new()
 
-local TOWN_CENTER = Vector3.new(0, Config.FloorTopY, (Config.TownFrontZ + Config.BackWallZ) / 2)
+-- ステージの奥行きに合わせた街の中央・全体表示の高さの倍率
+local function stageId(): unknown
+	return game:GetService("Players").LocalPlayer:GetAttribute("StageId")
+end
+
+local function townCenter(): Vector3
+	return Vector3.new(0, Config.FloorTopY, (Config.TownFrontZ + Config.StageBackWallZ(stageId())) / 2)
+end
+
+-- 全体表示の引き具合（奥行きが 2 倍のステージは 1.6 倍）
+local function depthZoom(): number
+	return 1 + (Config.StageDepthScale(stageId()) - 1) * 0.6
+end
 
 -- 図鑑の収集物の位置確認（🎥）：フィールド（発射台をセットする前）でだけ使える
 local scoutActive = false
@@ -97,7 +109,9 @@ end
 
 local function scoutCFrame(dt: number): CFrame
 	local spec = Config.Camera.Scout
-	scoutZ = math.max(spec.EndZ, scoutZ - spec.Speed * dt)
+	-- 奥行きの広いステージは、奥の壁の手前まで進む
+	local endZ = spec.EndZ + (Config.StageBackWallZ(game:GetService("Players").LocalPlayer:GetAttribute("StageId")) - Config.BackWallZ)
+	scoutZ = math.max(endZ, scoutZ - spec.Speed * dt)
 	local eye = Vector3.new(0, Config.FloorTopY + spec.Height, scoutZ + spec.Back)
 	return CFrame.lookAt(eye, Vector3.new(0, Config.FloorTopY, scoutZ))
 end
@@ -182,15 +196,16 @@ local function panoramaCFrame(target: Vector3): CFrame
 	local c = Config.Camera
 	local eye = Vector3.new(target.X * c.PanoramaFollowX, Config.FloorTopY + c.PanoramaHeight, target.Z + c.PanoramaBack)
 	-- 低い位置から、床より上（ビルの中ほど）を見る：高いビル群を見上げる構図
-	local lookAt = target:Lerp(TOWN_CENTER, c.PanoramaLookAtTown) + Vector3.new(0, c.PanoramaLookUp, 0)
+	local lookAt = target:Lerp(townCenter(), c.PanoramaLookAtTown) + Vector3.new(0, c.PanoramaLookUp, 0)
 	return CFrame.lookAt(eye, lookAt)
 end
 
 -- 街全体を映す固定視点
 local function overviewCFrame(): CFrame
 	local c = Config.Camera
-	local eye = Vector3.new(0, Config.FloorTopY + c.OverviewHeight, Config.TownFrontZ + c.OverviewBack)
-	return CFrame.lookAt(eye, TOWN_CENTER)
+	local zoom = depthZoom()
+	local eye = Vector3.new(0, Config.FloorTopY + c.OverviewHeight * zoom, Config.TownFrontZ + c.OverviewBack * zoom)
+	return CFrame.lookAt(eye, townCenter())
 end
 
 local function onRender(dt: number)

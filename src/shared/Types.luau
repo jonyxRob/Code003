@@ -51,6 +51,11 @@ export type StageDef = {
 	Icon: string,
 	Launcher: string, -- 発射台の見た目（性能はすべて同じ）："Slingshot" | "Cannon" | "Catapult" | "Ballista" | "RocketPad"
 	BulletStyle: string?, -- 弾の見た目（クライアントのみ。物理は同じ）："Plasma" など。省略で標準の鉄球
+	-- ステージごとの広さ・弾の設定（省略すると Config の値）
+	DepthScale: number?, -- 街エリアの奥行き（TownDepth）の倍率
+	MaxReflections: number?, -- 反射回数の上限
+	BulletMaxLifetime: number?, -- 弾の生存時間（秒）
+	PredictionReflections: number?, -- 予測線で描く反射の回数
 	UnlockRequirements: { UnlockRequirement },
 }
 export type UnlockProgress = { stageId: string, score: number, minScore: number, met: boolean }

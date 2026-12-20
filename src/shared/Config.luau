@@ -50,16 +50,54 @@ local STAGES: { Types.StageDef } = {
 	-- 第3弾 Phase C：惑星・宇宙基地。古代神殿（ステージ4）でスコア UNLOCK_SCORE 以上を出すと解放される
 	{
 		Id = "Stage5_Planet",
-		BulletStyle = "Rocket",
-		Icon = "🚀",
+		BulletStyle = "Missile",
+		Icon = "🪐",
 		Launcher = "RocketPad",
+		-- 広大なステージ：奥行き 2 倍・反射回数を増やす・長く飛ぶ・予測線も 3 回反射まで
+		DepthScale = 2,
+		MaxReflections = 10,
+		BulletMaxLifetime = 18,
+		PredictionReflections = 3,
 		UnlockRequirements = {
 			{ StageId = "Stage4_Temple", MinScore = UNLOCK_SCORE },
 		},
 	},
 }
 
+local function stageDef(stageId: unknown): Types.StageDef?
+	for _, stage in STAGES do
+		if stage.Id == stageId then
+			return stage
+		end
+	end
+	return nil
+end
+
 local Config = {
+	-- ステージごとの値（ステージの定義に書かれていなければ、共通の値）
+	StageDepthScale = function(stageId: unknown): number
+		local def = stageDef(stageId)
+		return if def and def.DepthScale then def.DepthScale else 1
+	end,
+	-- 奥壁の内面の Z
+	StageBackWallZ = function(stageId: unknown): number
+		local def = stageDef(stageId)
+		local scale = if def and def.DepthScale then def.DepthScale else 1
+		return LAUNCH_LINE_Z - LAUNCH_DEPTH - TOWN_DEPTH * scale
+	end,
+	StageMaxReflections = function(stageId: unknown): number
+		local def = stageDef(stageId)
+		return if def and def.MaxReflections then def.MaxReflections else 4
+	end,
+	StageBulletMaxLifetime = function(stageId: unknown): number
+		local def = stageDef(stageId)
+		return if def and def.BulletMaxLifetime then def.BulletMaxLifetime else 10
+	end,
+	StagePredictionReflections = function(stageId: unknown): number
+		local def = stageDef(stageId)
+		return if def and def.PredictionReflections then def.PredictionReflections else 1
+	end,
+
 	-- ステージ
 	WorldScale = WORLD_SCALE, -- 街の配置・建物の大きさの倍率（StageBuilder が使う）
 	ArenaHalfWidth = ARENA_HALF_WIDTH,
@@ -294,7 +332,7 @@ local Config = {
 		PathColor = Color3.fromRGB(58, 64, 76), -- 発射ラインから基地へ続く金属の道
 		PathMaterial = Enum.Material.DiamondPlate,
 		PathWidth = 30,
-		PathEndZ = -150,
+		PathEndZ = -270,
 		PathTrimColor = Color3.fromRGB(60, 220, 255), -- 道の縁の青い光
 		SandColor = Color3.fromRGB(178, 120, 90), -- 道の両脇の赤い砂
 		SandMaterial = Enum.Material.Sand,
@@ -337,8 +375,6 @@ local Config = {
 		},
 		HillColor = Color3.fromRGB(122, 80, 60),
 		HillFarColor = Color3.fromRGB(110, 90, 100),
-		-- 空の巨大な惑星（輪つき）。中心はアリーナの中心からの相対（X, 高さ, Z）
-		Planet = { center = Vector3.new(-380, 520, -1700), size = 900, color = Color3.fromRGB(214, 168, 120), ringColor = Color3.fromRGB(230, 214, 180), ringTilt = 22 },
 		-- 遠くの基地のドーム（半分沈めた球）
 		Domes = {
 			{ center = Vector2.new(-520, -700), size = 120 },
@@ -447,16 +483,15 @@ local Config = {
 	-- 第3弾 Phase A：ステージ3の弾「プラズマ・コア球」（クライアントの見た目だけ。半径・物理・判定は鉄球と同じ）
 	-- 水色に光るネオンのコアに、細い黒い金属のリングを違う角度で交差させて回す
 	-- 第3弾 Phase B：ステージ4の弾「岩」（クライアントの見た目だけ。AI 生成の岩のメッシュを、鉄球の少し外側にかぶせる）
-	-- 第3弾 Phase C：ステージ5のロケット弾（見た目だけ。下の球は見えなくして、飛ぶ向きにロケットを重ねる）
-	RocketBullet = {
-		BodyColor = Color3.fromRGB(236, 238, 245),
-		StripeColor = Color3.fromRGB(220, 50, 40),
-		NoseColor = Color3.fromRGB(220, 50, 40),
-		FinColor = Color3.fromRGB(60, 70, 90),
+	-- 第3弾 Phase C：ステージ5のミサイル弾（見た目だけ。下の球は見えなくして、飛ぶ向きにミサイルを重ねる）
+	MissileBullet = {
+		MeshId = "rbxassetid://107548768955936", -- AI 生成のミサイル（長い軸が Y、先端が +Y）
+		TextureId = "rbxassetid://78634309328019",
+		MeshAspect = 0.343, -- 全長に対する太さ（メッシュの元の比率 1.03 / 3）
 		FlameColor = Color3.fromRGB(255, 170, 60),
 		FlameCoreColor = Color3.fromRGB(255, 240, 180),
-		LengthScale = 2.6, -- 球の直径に対するロケットの全長
-		BodyScale = 0.8, -- 球の直径に対する胴の太さ
+		LengthScale = 3.0, -- 球の直径に対するミサイルの全長
+		BodyScale = 0.55, -- 球の直径に対する胴の太さ
 		LightColor = Color3.fromRGB(255, 170, 70),
 		LightRange = 30,
 		LightBrightness = 1.4,
@@ -490,15 +525,15 @@ local Config = {
 	BulletVisualEndGrace = 0.3, -- サーバーの弾が消えてから、クライアントの表示を消すまでの猶予（秒。複製の遅れぶん）
 
 	-- 弾の終了
-	MaxReflections = 4,
-	BulletMaxLifetime = 10, -- 秒（巨大スケール化：8 → 10）
+	-- 反射回数の上限（4）と生存時間（10 秒）は、ステージごとの値（上の StageMaxReflections / StageBulletMaxLifetime）
 	BulletStallSpeed = 7, -- 実移動速度がこれ未満の状態が続いたら停滞とみなす（stud/s）
 	BulletStallTime = 0.5, -- 秒
 	BulletRapidReflectWindow = 0.1, -- この秒数内に
 	BulletRapidReflectCount = 3, -- この回数以上反射したら停滞とみなす
 
 	-- 予測線
-	PredictionReflections = 1,
+	-- 予測線の反射回数（1）は、ステージごとの値（StagePredictionReflections）
+	MaxPredictionReflections = 3, -- 予測線の部品を用意する数（ステージの値の最大）
 	PredictionMaxDistance = 800, -- 予測経路の最大長（Spherecast の上限 1024 未満）
 
 	-- 弾の衝撃
@@ -598,7 +633,7 @@ local Config = {
 	StageCamera = {
 		Stage3_Museum = { AimHeight = 40, AimBack = 70, AimLookZ = -150, AimLookY = 17 },
 		Stage4_Temple = { AimHeight = 38, AimBack = 64, AimLookZ = -160, AimLookY = 14 },
-		Stage5_Planet = { AimHeight = 38, AimBack = 64, AimLookZ = -160, AimLookY = 22 },
+		Stage5_Planet = { AimHeight = 58, AimBack = 80, AimLookZ = -240, AimLookY = 24 },
 	},
 	Camera = {
 		-- フィールド（発射台をセットする前）：キャラクターの後ろ上空。街が画面の上側、キャラクターが下側に映る
@@ -1654,6 +1689,10 @@ local Config = {
 			-- 第3弾 Phase B：巨像などの大きな石像（属性 Shatter）が崩れる演出（見た目だけ）。
 			-- 崩れた瞬間に元のメッシュを隠し、同じ体積に石のかけらを並べて、その場で砕け散らせる。かけらは落ちて積もる
 			Shatter = {
+				-- 一度にたくさん砕けるとき（ステージ5の惑星）に画面が砂煙で埋まらないように、
+				-- DustWindow 秒の間に砂煙を出すのは DustBudget 個まで（超えた分はかけらだけ）
+				DustBudget = 4,
+				DustWindow = 1.5,
 				DustColor = Color3.fromRGB(222, 196, 150),
 				BurstParticles = 160, -- 崩れた瞬間の砂煙の数
 				BurstSize = NumberRange.new(22, 48),

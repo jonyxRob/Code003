@@ -135,9 +135,9 @@ function Reflection.step(origin: Vector3, velocity: Vector3, distance: number, p
 end
 
 -- 予測経路（クライアントが使用。params は反射壁・奥壁・街を対象にすること）。
--- 発射位置と角度から、PredictionReflections 回の反射までの折れ線を返す。
+-- 発射位置と角度から、maxReflections 回の反射までの折れ線を返す。
 -- 建物（反射壁・奥壁以外）に最初に当たる点があれば、そこで経路を終える。
-function Reflection.predictPath(origin: Vector3, angleDeg: number, params: RaycastParams): PredictedPath
+function Reflection.predictPath(origin: Vector3, angleDeg: number, params: RaycastParams, maxReflections: number): PredictedPath
 	local dir = Reflection.directionFromAngle(angleDeg)
 	local points = { origin }
 	local pos = origin
@@ -146,7 +146,7 @@ function Reflection.predictPath(origin: Vector3, angleDeg: number, params: Rayca
 	local endKind: HitKind? = nil
 	local hitPart: BasePart? = nil
 
-	for _ = 1, Config.PredictionReflections + Config.ReflectionMaxIterationsPerStep do
+	for _ = 1, maxReflections + Config.ReflectionMaxIterationsPerStep do
 		if remaining <= 0 then
 			break
 		end
@@ -156,7 +156,7 @@ function Reflection.predictPath(origin: Vector3, angleDeg: number, params: Rayca
 			break
 		end
 		table.insert(points, hit.center)
-		if hit.kind == "ReflectWall" and reflections < Config.PredictionReflections then
+		if hit.kind == "ReflectWall" and reflections < maxReflections then
 			dir = Reflection.reflect(dir, hit.normal).Unit
 			reflections += 1
 			remaining -= hit.distance

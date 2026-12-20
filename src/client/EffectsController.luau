@@ -466,6 +466,21 @@ end
 -- 破壊・導火線（サーバーが付ける属性を見る）
 -- ============================================================
 
+local dustWindowStart = 0
+local dustUsed = 0
+
+-- この崩れに砂煙を出すか（短い間に出す数を抑える）
+local function takeDust(): boolean
+	local spec = FX.Break.Shatter
+	local now = os.clock()
+	if now - dustWindowStart > spec.DustWindow then
+		dustWindowStart = now
+		dustUsed = 0
+	end
+	dustUsed += 1
+	return dustUsed <= spec.DustBudget
+end
+
 -- 巨像などの大きな石像（属性 Shatter = かけらの数）が崩れる演出（クライアントだけの見た目）。
 -- 崩れた瞬間に元のメッシュを隠し、同じ体積に石のかけらを並べて、その場で砕け散らせる。かけらは落ちて積もり、足元に砂煙が上がる
 local function shatter(part: BasePart, count: number)
@@ -492,40 +507,43 @@ local function shatter(part: BasePart, count: number)
 		end
 	end
 
-	-- 崩れた瞬間の砂煙
-	burst(center, {
-		texture = FX.Textures.Smoke,
-		color = ColorSequence.new(spec.DustColor),
-		count = spec.BurstParticles,
-		size = sizeRange(spec.BurstSize),
-		speed = spec.BurstSpeed,
-		lifetime = spec.BurstLifetime,
-		drag = 1.5,
-		transparency = NumberSequence.new(0.25, 1),
-	}, 4)
+	local dust = takeDust()
+	if dust then
+		-- 崩れた瞬間の砂煙
+		burst(center, {
+			texture = FX.Textures.Smoke,
+			color = ColorSequence.new(spec.DustColor),
+			count = spec.BurstParticles,
+			size = sizeRange(spec.BurstSize),
+			speed = spec.BurstSpeed,
+			lifetime = spec.BurstLifetime,
+			drag = 1.5,
+			transparency = NumberSequence.new(0.25, 1),
+		}, 4)
 
-	-- 落ちている間、パーツから出し続ける砂煙
-	-- （パーツは崩れてすぐ片付くので、砂煙は元の位置に置いた見えない台に付ける）
-	local trailAnchor = newFxPart("CrumbleDust", Enum.PartType.Block, Color3.new())
-	trailAnchor.Transparency = 1
-	trailAnchor.CFrame = CFrame.new(center)
-	local attachment = Instance.new("Attachment")
-	attachment.Parent = trailAnchor
-	local trail = Instance.new("ParticleEmitter")
-	trail.Texture = FX.Textures.Smoke
-	trail.Color = ColorSequence.new(spec.DustColor)
-	trail.Size = sizeRange(spec.TrailSize)
-	trail.Rate = spec.TrailRate
-	trail.Lifetime = spec.TrailLifetime
-	trail.Speed = NumberRange.new(3, 9)
-	trail.SpreadAngle = Vector2.new(180, 180)
-	trail.Drag = 2
-	trail.Transparency = NumberSequence.new(0.35, 1)
-	trail.Parent = attachment
-	task.delay(spec.TrailTime, function()
-		trail.Enabled = false
-	end)
-	Debris:AddItem(trailAnchor, spec.TrailTime + 4)
+		-- 落ちている間、パーツから出し続ける砂煙
+		-- （パーツは崩れてすぐ片付くので、砂煙は元の位置に置いた見えない台に付ける）
+		local trailAnchor = newFxPart("CrumbleDust", Enum.PartType.Block, Color3.new())
+		trailAnchor.Transparency = 1
+		trailAnchor.CFrame = CFrame.new(center)
+		local attachment = Instance.new("Attachment")
+		attachment.Parent = trailAnchor
+		local trail = Instance.new("ParticleEmitter")
+		trail.Texture = FX.Textures.Smoke
+		trail.Color = ColorSequence.new(spec.DustColor)
+		trail.Size = sizeRange(spec.TrailSize)
+		trail.Rate = spec.TrailRate
+		trail.Lifetime = spec.TrailLifetime
+		trail.Speed = NumberRange.new(3, 9)
+		trail.SpreadAngle = Vector2.new(180, 180)
+		trail.Drag = 2
+		trail.Transparency = NumberSequence.new(0.35, 1)
+		trail.Parent = attachment
+		task.delay(spec.TrailTime, function()
+			trail.Enabled = false
+		end)
+		Debris:AddItem(trailAnchor, spec.TrailTime + 4)
+	end
 
 	-- 石のかけら：パーツの中の点から、その場で砕けて落ちる（この画面だけで動く）
 	for _ = 1, count do
@@ -548,6 +566,10 @@ local function shatter(part: BasePart, count: number)
 		-- 積もったまま残り、最後に小さくなって片付く
 		TweenService:Create(chunk, TweenInfo.new(1, Enum.EasingStyle.Linear, Enum.EasingDirection.In, 0, false, math.max(spec.ChunkLife - 1, 0)), { Size = Vector3.one * 0.2 }):Play()
 		Debris:AddItem(chunk, spec.ChunkLife)
+	end
+
+	if not dust then
+		return
 	end
 
 	-- かけらが落ちて積もるときの、足元の砂煙

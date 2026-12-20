@@ -2097,6 +2097,9 @@ local KIND_STYLE: { [DestructibleKind]: { tag: string, color: Color3, material: 
 
 local ARENA_STYLE = Config.ArenaStyle
 
+-- いま組み立てているステージの奥壁の Z（ステージごとの奥行き。StageBuilder.build がステージを作る前に入れる）
+local backWallZ = Config.BackWallZ
+
 -- Phase 9：アリーナと遠景の見た目の種類（寸法・反射壁・発射ラインはどちらも同じ）
 type Theme = "Town" | "Castle" | "Museum" | "Temple" | "Planet"
 
@@ -2501,7 +2504,7 @@ local function buildCastleGrounds(arena: Instance)
 	local t = ARENA_STYLE.MarkingThickness
 	local floorY = Config.FloorTopY
 	local zFrom = Config.LaunchLineZ + Config.ArenaRearMargin
-	local zTo = Config.BackWallZ
+	local zTo = backWallZ
 	local length = zFrom - zTo
 	local zMid = (zFrom + zTo) / 2
 	newArenaDecor("Path", Vector3.new(C.PathWidth, t, length), CFrame.new(0, floorY + t / 2, zMid), C.PathColor, C.PathMaterial, arena)
@@ -2517,7 +2520,7 @@ local function buildMuseumGrounds(arena: Instance)
 	local t = ARENA_STYLE.MarkingThickness
 	local floorY = Config.FloorTopY
 	local zFrom = Config.LaunchLineZ + Config.ArenaRearMargin
-	local zTo = Config.BackWallZ
+	local zTo = backWallZ
 	local length = zFrom - zTo
 	local zMid = (zFrom + zTo) / 2
 	for _, side in { -1, 1 } do
@@ -2567,7 +2570,7 @@ local function buildTempleGrounds(arena: Instance, style: any?)
 	local t = ARENA_STYLE.MarkingThickness
 	local floorY = Config.FloorTopY
 	local zFrom = Config.LaunchLineZ + Config.ArenaRearMargin
-	local zTo = Config.BackWallZ
+	local zTo = backWallZ
 	local length = zFrom - zTo
 	local zMid = (zFrom + zTo) / 2
 	for _, side in { -1, 1 } do
@@ -2674,7 +2677,7 @@ local function buildArena(theme: Theme): Model
 	local wt = Config.WallThickness
 	local floorY = Config.FloorTopY
 	local zFront = Config.LaunchLineZ + Config.ArenaRearMargin
-	local zBack = Config.BackWallZ - wt
+	local zBack = backWallZ - wt
 	local length = zFront - zBack
 	local zMid = (zFront + zBack) / 2
 
@@ -2701,8 +2704,8 @@ local function buildArena(theme: Theme): Model
 	end
 
 	-- 左右の反射壁：発射エリアから奥壁まで連続（町：重厚なコンクリート防壁／城：石垣と白壁と瓦屋根の塀）
-	local sideLength = zFront - Config.BackWallZ
-	local sideMid = (zFront + Config.BackWallZ) / 2
+	local sideLength = zFront - backWallZ
+	local sideMid = (zFront + backWallZ) / 2
 	for _, side in { -1, 1 } do
 		local wallName = if side < 0 then "WallLeft" else "WallRight"
 		local wall = newPart(
@@ -2773,7 +2776,7 @@ local function buildArena(theme: Theme): Model
 	local backWall = newPart(
 		"BackWall",
 		Vector3.new(2 * (halfW + wt), Config.WallHeight, wt),
-		CFrame.new(0, floorY + Config.WallHeight / 2, Config.BackWallZ - wt / 2),
+		CFrame.new(0, floorY + Config.WallHeight / 2, backWallZ - wt / 2),
 		arena
 	)
 	backWall.Anchored = true
@@ -2782,21 +2785,21 @@ local function buildArena(theme: Theme): Model
 	CollectionService:AddTag(backWall, Config.Tags.BackWall)
 	if castle then
 		backWall.Transparency = 1
-		decorateCastleWall("BackWall", Vector3.new(0, 0, Config.BackWallZ - wt / 2), Vector3.xAxis, 2 * (halfW + wt), arena)
+		decorateCastleWall("BackWall", Vector3.new(0, 0, backWallZ - wt / 2), Vector3.xAxis, 2 * (halfW + wt), arena)
 	elseif planet then
 		backWall.Color = P.WallColor
 		backWall.Material = P.WallMaterial
-		decoratePlanetWall("BackWall", Vector3.new(0, 0, Config.BackWallZ - wt / 2), Vector3.xAxis, 2 * (halfW + wt), 1, arena)
+		decoratePlanetWall("BackWall", Vector3.new(0, 0, backWallZ - wt / 2), Vector3.xAxis, 2 * (halfW + wt), 1, arena)
 	elseif temple then
 		backWall.Color = T.WallColor
 		backWall.Material = T.WallMaterial
-		decorateTempleWall("BackWall", Vector3.new(0, 0, Config.BackWallZ - wt / 2), Vector3.xAxis, 2 * (halfW + wt), 1, arena)
+		decorateTempleWall("BackWall", Vector3.new(0, 0, backWallZ - wt / 2), Vector3.xAxis, 2 * (halfW + wt), 1, arena)
 	elseif museum then
 		backWall.Color = M.GlassColor
 		backWall.Material = Enum.Material.Glass
 		backWall.Transparency = M.GlassTransparency
 		backWall.Reflectance = M.GlassReflectance
-		decorateMuseumWall("BackWall", Vector3.new(0, 0, Config.BackWallZ - wt / 2), Vector3.xAxis, 2 * (halfW + wt), arena)
+		decorateMuseumWall("BackWall", Vector3.new(0, 0, backWallZ - wt / 2), Vector3.xAxis, 2 * (halfW + wt), arena)
 	else
 		backWall.Color = s.WallGlassColor
 		backWall.Material = Enum.Material.Glass
@@ -2804,16 +2807,16 @@ local function buildArena(theme: Theme): Model
 		newArenaDecor(
 			"BackWall_Base",
 			Vector3.new(2 * (halfW + wt), s.WallBaseHeight, wt + 0.1),
-			CFrame.new(0, floorY + s.WallBaseHeight / 2, Config.BackWallZ - wt / 2),
+			CFrame.new(0, floorY + s.WallBaseHeight / 2, backWallZ - wt / 2),
 			s.BackWallColor,
 			s.WallMaterial,
 			arena
 		)
-		decorateWall("BackWall", CFrame.new(0, 0, Config.BackWallZ), 2 * halfW, s.BackWallNeonColor, arena)
+		decorateWall("BackWall", CFrame.new(0, 0, backWallZ), 2 * halfW, s.BackWallNeonColor, arena)
 		newArenaDecor(
 			"BackWall_Cap",
 			Vector3.new(2 * (halfW + wt), s.WallCapHeight, wt + s.WallCapOverhang),
-			CFrame.new(0, floorY + Config.WallHeight + s.WallCapHeight / 2, Config.BackWallZ - wt / 2),
+			CFrame.new(0, floorY + Config.WallHeight + s.WallCapHeight / 2, backWallZ - wt / 2),
 			s.WallCapColor,
 			Enum.Material.Concrete,
 			arena
@@ -3321,15 +3324,6 @@ local function buildPlanetFarScenery(decor: SceneryDecor, centerZ: number, water
 		light.Brightness = 0.8
 		light.Parent = dome
 	end
-	-- 空の巨大な惑星と輪（空に浮かぶ見た目だけの天体）
-	local P = PS.Planet
-	local pc = CFrame.new(P.center.X, P.center.Y, centerZ + P.center.Z)
-	local planet = decor("SkyPlanet", Vector3.one * P.size, pc, P.color, Enum.Material.SmoothPlastic, false)
-	planet.Shape = Enum.PartType.Ball
-	local ring = decor("SkyPlanetRing", Vector3.new(4, P.size * 1.9, P.size * 1.9), pc * CFrame.Angles(0, 0, math.rad(90 + P.ringTilt)), P.ringColor, Enum.Material.SmoothPlastic, false)
-	ring.Shape = Enum.PartType.Cylinder
-	ring.Size = Vector3.new(4, P.size * 1.9, P.size * 1.9)
-	ring.Transparency = 0.35
 end
 
 local function buildScenery(theme: Theme): Model
@@ -3347,7 +3341,7 @@ local function buildScenery(theme: Theme): Model
 	local f = Config.Field
 	local waterY = floorY - S.WaterDrop
 	-- 遠景の配置の基準（アリーナの中心）
-	local centerZ = (Config.LaunchLineZ + Config.BackWallZ) / 2
+	local centerZ = (Config.LaunchLineZ + backWallZ) / 2
 
 	local function decor(name: string, size: Vector3, cframe: CFrame, color: Color3, material: Enum.Material, shadow: boolean): Part
 		local part = newArenaDecor(name, size, cframe, color, material, scenery)
@@ -3358,7 +3352,7 @@ local function buildScenery(theme: Theme): Model
 	-- 緑地（アリーナとフィールドの外周）。上面は床より少し下（アリーナの床・フィールドの床の下に隠れる部分と重ならない）
 	local minX = -(f.HalfWidth + wt + S.GrassMargin)
 	local maxX = -minX
-	local minZ = Config.BackWallZ - wt - S.GrassMargin
+	local minZ = backWallZ - wt - S.GrassMargin
 	local maxZ = Config.LaunchLineZ + f.Depth + wt + S.GrassMargin
 	local grassTop = floorY - 0.15
 	local landHeight = S.LandThickness
@@ -3825,6 +3819,7 @@ function StageBuilder.build()
 	local templates = newFolder("DSA_Templates", ServerStorage)
 	for _, stage in Config.Stages do
 		local recipe = STAGE_RECIPES[stage.Id]
+		backWallZ = Config.StageBackWallZ(stage.Id)
 		assert(recipe, `StageBuilder: no recipe for stage {stage.Id}`)
 		local stageFolder = newFolder(stage.Id, templates)
 		local arena = buildArena(recipe.theme)
