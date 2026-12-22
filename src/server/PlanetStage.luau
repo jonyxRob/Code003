@@ -198,7 +198,7 @@ local function planetSpec(id: string, x: number, z: number, s: number, shell: Me
 				weldTo = { sorted[1].name, sorted[2].name }
 			end
 			local chunkValue = 700 + layerIndex * 100
-			put(b, name, "Fragile", "Block", Vector3.new(13, 16, 13) * s, pos, weldTo, shatter(hidden(heavy(chunkValue, 1)), 4))
+			put(b, name, "Fragile", "Block", Vector3.new(13, 16, 13) * s, pos, weldTo, shatter(hidden(heavy(chunkValue, 1)), 0)) -- 0：岩のメッシュは消さず、そのまま落として積もらせる
 			-- 見た目：溶岩のひびが走る岩盤。向きを少しずつ変える
 			local tilt = CFrame.Angles(0, angle, 0) * CFrame.Angles(math.rad((i * 37) % 40 - 20), 0, math.rad((i * 53) % 40 - 20))
 			meshDecor(b, name, `{name}Mesh`, MESH.Crust, Vector3.one * 23 * s, CFrame.new(pos) * tilt)
@@ -207,14 +207,14 @@ local function planetSpec(id: string, x: number, z: number, s: number, shell: Me
 		below = current
 	end
 	-- 北極のかけら
-	put(b, "Pole", "Fragile", "Block", Vector3.new(16, 14, 16) * s, Vector3.new(0, 108 * s, 0), { below[1].name, below[4].name }, shatter(hidden(heavy(2000, 1)), 5))
+	put(b, "Pole", "Fragile", "Block", Vector3.new(16, 14, 16) * s, Vector3.new(0, 108 * s, 0), { below[1].name, below[4].name }, shatter(hidden(heavy(2000, 1)), 0))
 	meshDecor(b, "Pole", "PoleMesh", MESH.Crust, Vector3.one * 28 * s, CFrame.new(0, 105 * s, 0))
 	-- 外殻：星全体を覆うなめらかな球の見た目。判定は北極の上の透明な板で、いちばん下の段の岩がすべて揃っている間だけ支えられる
 	local bottom: { string } = {}
 	for i = 0, LAYERS[1].count - 1 do
 		table.insert(bottom, `Rock1_{i}`)
 	end
-	put(b, "Shell", "Normal", "Block", Vector3.new(44, 6, 44) * s, Vector3.new(0, 122 * s, 0), bottom, shatter(hidden(heavy(3000, #bottom)), 30))
+	put(b, "Shell", "Normal", "Block", Vector3.new(44, 6, 44) * s, Vector3.new(0, 122 * s, 0), bottom, shatter(hidden(heavy(3000, #bottom, { attributes = { ShatterVolume = "ShellMesh", ShatterChunk = 0.9, ShatterColor = if ring then Color3.fromRGB(214, 160, 100) else Color3.fromRGB(70, 120, 200) } })), 45))
 	meshDecor(b, "Shell", "ShellMesh", shell, Vector3.one * 132 * s, CFrame.new(0, 54 * s, 0)) -- 下は地面に少し埋めて、いちばん下の岩がはみ出さないようにする
 	-- 環（AI メッシュ）：外殻に付けるので、外殻が割れると一緒に消える。外殻の外側に見えるのは環の外側の帯
 	if ring then

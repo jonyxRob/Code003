@@ -769,7 +769,8 @@ function DestructionManager.new(opts: Options): Manager
 			-- 導火線中の Explosive は寿命で消さない（爆発で消える）
 			-- 属性 Shatter の破片（巨像の石像）は、見た目が砕け散るので、判定用の箱は早く片付ける
 			-- （箱が残ると、上にある円盤などがその上に乗ったまま宙に浮いて見える）
-			local lifetime = if entry.part:GetAttribute(Config.Attributes.Shatter) ~= nil then Config.ShatterRemoveDelay else Config.DebrisLifetime
+			local shatterAttr = entry.part:GetAttribute(Config.Attributes.Shatter)
+			local lifetime = if typeof(shatterAttr) == "number" and shatterAttr > 0 then Config.ShatterRemoveDelay else Config.DebrisLifetime
 			if not entry.removed and fuses[entry.part] == nil and now - entry.destroyedAt >= lifetime then
 				removeDebris(entry)
 				removedByLifetime += 1

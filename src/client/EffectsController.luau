@@ -486,13 +486,25 @@ end
 local function shatter(part: BasePart, count: number)
 	local spec = FX.Break.Shatter
 	local size = part.Size
-	local maxDim = math.max(size.X, size.Y, size.Z)
 	local center = part.Position
+	-- かけらを散らす体積：属性 ShatterVolume があれば、その名前のメッシュ（惑星の外殻の球）の体積
+	local volumeName = part:GetAttribute("ShatterVolume")
+	local volume = if typeof(volumeName) == "string" then part:FindFirstChild(volumeName) else nil
+	if volume and volume:IsA("BasePart") then
+		size = volume.Size
+		center = volume.Position
+	else
+		volume = nil
+	end
+	local maxDim = math.max(size.X, size.Y, size.Z)
+	local chunkScale = part:GetAttribute("ShatterChunk")
+	local chunkColor = part:GetAttribute("ShatterColor")
+	local keepMesh = count <= 0 -- 0：見た目のメッシュは隠さず、そのまま落とす（惑星の岩。砂煙だけ足す）
 
 	-- 見えない判定用の箱（透明なパーツ）には、この画面だけ、かけらがぶつからないようにする
 	-- （箱の上にかけらが乗ったり、箱が消えたときにかけらが落ちたりして、浮いて見えるのを防ぐ）
 	local model = part.Parent
-	if model then
+	if model and not keepMesh then
 		for _, sibling in model:GetChildren() do
 			if sibling:IsA("BasePart") and sibling.Transparency >= 1 then
 				sibling.CanCollide = false
@@ -501,9 +513,11 @@ local function shatter(part: BasePart, count: number)
 	end
 
 	-- 元の見た目（メッシュ）をこの画面だけ隠す
-	for _, child in part:GetChildren() do
-		if child:IsA("MeshPart") then
-			child.LocalTransparencyModifier = 1
+	if not keepMesh then
+		for _, child in part:GetChildren() do
+			if child:IsA("MeshPart") then
+				child.LocalTransparencyModifier = 1
+			end
 		end
 	end
 
@@ -549,14 +563,20 @@ local function shatter(part: BasePart, count: number)
 	for _ = 1, count do
 		local chunk = Instance.new("Part")
 		chunk.Name = "Rubble"
-		local s = maxDim * random:NextNumber(spec.ChunkSize.Min, spec.ChunkSize.Max)
+		local s = maxDim * random:NextNumber(spec.ChunkSize.Min, spec.ChunkSize.Max) * (if typeof(chunkScale) == "number" then chunkScale else 1)
 		chunk.Size = Vector3.new(s, s * random:NextNumber(0.55, 1), s * random:NextNumber(0.6, 1.1))
 		chunk.Material = Enum.Material.Sandstone
-		chunk.Color = spec.ChunkColors[random:NextInteger(1, #spec.ChunkColors)]
+		chunk.Color = if typeof(chunkColor) == "Color3" then chunkColor:Lerp(Color3.new(0.2, 0.15, 0.12), random:NextNumber(0, 0.5)) else spec.ChunkColors[random:NextInteger(1, #spec.ChunkColors)]
 		chunk.CanQuery = false
 		chunk.CanTouch = false
 		local offset = Vector3.new(random:NextNumber(-0.45, 0.45) * size.X, random:NextNumber(-0.45, 0.45) * size.Y, random:NextNumber(-0.45, 0.45) * size.Z)
+		if volume then
+			offset = random:NextUnitVector() * random:NextNumber(0.2, 0.48) * size.X -- 球の中のどこか
+		end
 		local pos = (part.CFrame * CFrame.new(offset)).Position
+		if volume then
+			pos = center + offset
+		end
 		chunk.CFrame = CFrame.new(pos) * CFrame.Angles(random:NextNumber(0, 6.28), random:NextNumber(0, 6.28), 0)
 		local out = pos - center
 		out = if out.Magnitude > 0.1 then out.Unit else Vector3.yAxis
