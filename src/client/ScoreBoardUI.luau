@@ -201,10 +201,11 @@ local function render(data: Types.BoardData?)
 				nameLabel.Text = ""
 				if SPEC.ShowNames and entry then
 					local userId = entry.userId
+					local isMe = userId == player.UserId
 					task.spawn(function()
 						local name = nameOf(userId)
 						if nameLabel.Parent then
-							nameLabel.Text = name
+							nameLabel.Text = if isMe then `{name} ★自分` else name -- 自分の行は一目でわかるように
 						end
 					end)
 				end

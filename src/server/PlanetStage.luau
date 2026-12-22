@@ -82,10 +82,6 @@ local function put(b: BuildingSpec, name: string, kind: DestructibleKind, shape:
 	})
 end
 
-local function decor(b: BuildingSpec, host: string, name: string, shape: ShapeName, size: Vector3, cf: CFrame, color: Color3, material: Enum.Material?, transparency: number?)
-	StageKit.addDecor(b, host, name, shape, size, cf, color, material, transparency, nil, nil)
-end
-
 -- AI 生成メッシュ（Studio の generate_mesh で作成。meshId と textureId の数字）を、host の子の飾りとして置く
 type MeshAsset = { mesh: number, texture: number, native: Vector3 }
 local MESH: { [string]: MeshAsset } = {
@@ -99,6 +95,11 @@ local MESH: { [string]: MeshAsset } = {
 	Crystal = { mesh = 102489729529612, texture = 96530812132904, native = Vector3.new(11.22, 22, 11.31) }, -- 青い結晶の隕石
 	Planet = { mesh = 137841722417073, texture = 89454370989240, native = Vector3.new(59.85, 60, 59.9) }, -- 壊す前の星（一枚のなめらかな球）：青い星
 	PlanetB = { mesh = 129393008006340, texture = 116168778471932, native = Vector3.new(59.95, 59.96, 60) }, -- 土星のような縞模様の星
+	Pad = { mesh = 129516245243174, texture = 139488263966723, native = Vector3.new(15.17, 2, 15.23) }, -- 建物の土台の台（縁が青く光る）
+	Cradle = { mesh = 131474905888044, texture = 98465679640226, native = Vector3.new(14.93, 2, 14.69) }, -- 星の丸い台座
+	Gantry = { mesh = 104744765319008, texture = 103483427264535, native = Vector3.new(10, 16.61, 3.95) }, -- ロケットの足場塔
+	Beacon = { mesh = 107656456107124, texture = 104358128872129, native = Vector3.new(5.76, 7, 4.67) }, -- 青いエネルギーの玉
+	Magma = { mesh = 87152356515883, texture = 111102039797667, native = Vector3.new(23.85, 23.15, 24) }, -- 溶岩の玉
 	Ring = { mesh = 139973512318145, texture = 117519106031978, native = Vector3.new(3.77, 3, 3.77) }, -- 土星の環（平らにつぶして使う）
 }
 
@@ -147,11 +148,9 @@ local function blast(radius: number, extra: Opts?): Opts
 	return o
 end
 
--- 建物の土台の飾り：金属の台と縁の光る帯
+-- 建物の土台の飾り：AI メッシュの金属の台（縁が青く光る）
 local function addPad(b: BuildingSpec, w: number, d: number)
-	decor(b, "Base", "PadPlate", "Block", Vector3.new(w + 4, 0.8, d + 4), CFrame.new(0, 0.4, 0), C.SteelDark, Enum.Material.DiamondPlate)
-	decor(b, "Base", "PadGlowF", "Block", Vector3.new(w + 4.4, 0.5, 0.5), CFrame.new(0, 0.9, (d + 4) / 2), C.Cyan, Enum.Material.Neon)
-	decor(b, "Base", "PadGlowB", "Block", Vector3.new(w + 4.4, 0.5, 0.5), CFrame.new(0, 0.9, -(d + 4) / 2), C.Cyan, Enum.Material.Neon)
+	meshDecor(b, "Base", "PadPlate", MESH.Pad, Vector3.new(w + 4, 1.6, d + 4), CFrame.new(0, 0.8, 0))
 end
 
 -- ============================================================
@@ -173,7 +172,8 @@ local LAYERS = {
 local function planetSpec(id: string, x: number, z: number, s: number, shell: MeshAsset, ring: MeshAsset?, magmaBlast: number): BuildingSpec
 	local b = newPlanetBuilding(id, "Planet", x, z, Vector3.new(120, 1, 120) * s)
 	-- 溶岩コア：下の段の内側。壊れると大爆発して下の段を吹き飛ばす
-	put(b, "Magma", "Explosive", "Ball", Vector3.one * 24 * s, Vector3.new(0, 12 * s, 0), { "Base" }, blast(magmaBlast * s, { color = C.Orange, material = Enum.Material.Neon, baseValue = 6000, catalogId = "MagmaCore" }))
+	put(b, "Magma", "Explosive", "Ball", Vector3.one * 24 * s, Vector3.new(0, 12 * s, 0), { "Base" }, blast(magmaBlast * s, hidden({ color = C.Orange, baseValue = 6000, catalogId = "MagmaCore" })))
+	meshDecor(b, "Magma", "MagmaMesh", MESH.Magma, Vector3.one * 25 * s, CFrame.new(0, 12 * s, 0))
 	table.insert(b.lights, { attachTo = "Magma", color = C.Orange, range = 60 * s, brightness = 2 })
 	-- 黄金のコア（黄金ターゲット）：星の中心。溶岩コアが壊れると落ちる
 	put(b, "Core", "HighValue", "Ball", Vector3.one * 28 * s, Vector3.new(0, 52 * s, 0), { "Magma" }, hidden({ color = C.Gold, baseValue = 12000, minSupports = 1, attributes = { GoldenTarget = true } }))
@@ -220,7 +220,7 @@ local function planetSpec(id: string, x: number, z: number, s: number, shell: Me
 	if ring then
 		meshDecor(b, "Shell", "RingMesh", ring, Vector3.new(174, 2.8, 174) * s, CFrame.new(0, 54 * s, 0) * CFrame.Angles(math.rad(-18), 0, math.rad(12)))
 	end
-	decor(b, "Base", "PlanetCradle", "Cylinder", Vector3.new(1.2, 92, 92) * s, CFrame.new(0, 0.9, 0), C.SteelDark, Enum.Material.DiamondPlate)
+	meshDecor(b, "Base", "PlanetCradle", MESH.Cradle, Vector3.new(94, 1.6, 94) * s, CFrame.new(0, 0.8, 0))
 	return b
 end
 
@@ -229,18 +229,16 @@ end
 -- ============================================================
 local function rocketSpec(id: string, x: number): BuildingSpec
 	local b = newPlanetBuilding(id, "Rocket", x, -215, Vector3.new(40, 1, 40))
-	put(b, "Pad", "Normal", "Block", Vector3.new(30, 3, 30), Vector3.new(0, 1.5, 0), { "Base" }, heavy(1800, 1, { color = C.SteelDark }))
+	put(b, "Pad", "Normal", "Block", Vector3.new(30, 3, 30), Vector3.new(0, 1.5, 0), { "Base" }, hidden(heavy(1800, 1, { color = C.SteelDark })))
 	put(b, "Booster", "Explosive", "Cylinder", Vector3.new(34, 13, 13), Vector3.new(0, 3 + 17, 0), { "Pad" }, shatter(blast(60, hidden({ color = C.White, minSupports = 1, baseValue = 9000, catalogId = "RocketBooster" })), 14))
 	put(b, "Upper", "Normal", "Cylinder", Vector3.new(24, 11, 11), Vector3.new(0, 3 + 34 + 12, 0), { "Booster" }, shatter(hidden(heavy(7000, 1)), 8))
 	meshDecor(b, "Booster", "RocketMesh", MESH.Rocket, Vector3.new(27, 62, 27), CFrame.new(0, 3 + 31, 0))
 	table.insert(b.lights, { attachTo = "Booster", color = C.Orange, range = 40, brightness = 0.9 })
 	for _, side in { -1, 1 } do
 		local name = `Gantry{side}`
-		put(b, name, "Fragile", "Block", Vector3.new(4, 56, 4), Vector3.new(side * 18, 28, 0), { "Base" }, metal(1800, { color = C.Orange }))
-		for k = 1, 4 do
-			decor(b, name, `Arm{side}_{k}`, "Block", Vector3.new(7, 1.2, 1.4), CFrame.new(side * 12.5, 8 + k * 11, 0), C.Orange, Enum.Material.Metal)
-		end
-		decor(b, name, `Lamp{side}`, "Ball", Vector3.one * 2.2, CFrame.new(side * 18, 57, 0), C.Red, Enum.Material.Neon)
+		put(b, name, "Fragile", "Block", Vector3.new(4, 56, 4), Vector3.new(side * 18, 28, 0), { "Base" }, shatter(hidden(metal(1800, { color = C.Orange })), 6))
+		-- 見た目：AI メッシュの足場塔（腕はロケット側へ向ける）
+		meshDecor(b, name, `{name}Mesh`, MESH.Gantry, Vector3.new(11, 58, 6), CFrame.new(side * 17, 29, 0) * CFrame.Angles(0, if side > 0 then math.pi else 0, 0))
 	end
 	addPad(b, 30, 30)
 	return b
@@ -272,7 +270,8 @@ local function domeSpec(id: string, x: number, z: number): BuildingSpec
 	local b = newPlanetBuilding(id, "Dome", x, z, Vector3.new(40, 1, 40))
 	put(b, "Dome", "Fragile", "Block", Vector3.new(30, 24, 30), Vector3.new(0, 12, 0), { "Base" }, shatter(hidden({ color = C.Glass, baseValue = 3600 }), 12))
 	meshDecor(b, "Dome", "DomeMesh", MESH.Dome, Vector3.new(35, 29, 38), CFrame.new(0, 14.5, 0))
-	put(b, "Beacon", "HighValue", "Ball", Vector3.one * 6, Vector3.new(0, 32, 0), { "Dome" }, { color = C.Cyan, material = Enum.Material.Neon, baseValue = 5000, minSupports = 1 })
+	put(b, "Beacon", "HighValue", "Ball", Vector3.one * 6, Vector3.new(0, 32, 0), { "Dome" }, hidden({ color = C.Cyan, baseValue = 5000, minSupports = 1 }))
+	meshDecor(b, "Beacon", "BeaconMesh", MESH.Beacon, Vector3.new(6.6, 8, 5.4), CFrame.new(0, 32, 0))
 	table.insert(b.lights, { attachTo = "Beacon", color = C.Cyan, range = 30, brightness = 1 })
 	addPad(b, 40, 40)
 	return b
@@ -285,7 +284,6 @@ local function radarSpec(id: string, x: number, z: number): BuildingSpec
 	local b = newPlanetBuilding(id, "Radar", x, z, Vector3.new(18, 1, 18))
 	put(b, "Mast", "Fragile", "Block", Vector3.new(10, 42, 10), Vector3.new(0, 21, 0), { "Base" }, shatter(hidden(metal(4800)), 10))
 	meshDecor(b, "Mast", "RadarMesh", MESH.Radar, Vector3.new(22, 44, 17.5), CFrame.new(0, 22, 0))
-	decor(b, "Mast", "Lamp", "Ball", Vector3.one * 2.4, CFrame.new(0, 45.5, 0), C.Red, Enum.Material.Neon)
 	addPad(b, 18, 18)
 	return b
 end

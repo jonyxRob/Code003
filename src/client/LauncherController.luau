@@ -7,6 +7,7 @@
 -- ・セット：キャラクターの操作を止め、発射台の後ろに立たせたまま照準へ進む（ショットが終わって照準に戻ると解除）
 -- 値はすべて Config.Launcher
 
+local AssetService = game:GetService("AssetService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -99,13 +100,8 @@ local ballista: BallistaParts? = nil
 -- 第3弾 Phase C：ステージ5のロケット発射台（見た目だけ。金属の台・両脇の誘導塔・上の横梁・玉の後ろの噴射口・縁の光る帯）
 local ROCKETPAD = C.RocketPad
 type RocketPadParts = {
-	plate: Part,
-	towers: { Part },
-	lamps: { Part },
-	beam: Part,
-	stripes: { Part },
-	nozzles: { Part },
-	glows: { Part },
+	plate: MeshPart, -- AI メッシュの金属の台
+	gate: MeshPart, -- AI メッシュの発射ゲート（両脇の塔と上の横梁）
 }
 local rocketPad: RocketPadParts? = nil
 
@@ -219,33 +215,32 @@ local function createModel()
 	for i = 1, BALLISTA.RibCount do
 		table.insert(bRibs, newPart(`BallistaRib{i}`, Enum.PartType.Block, Vector3.one, BALLISTA.DarkWoodColor, Enum.Material.Wood, f))
 	end
-	local rTowers: { Part } = {}
-	local rLamps: { Part } = {}
-	local rStripes: { Part } = {}
-	local rNozzles: { Part } = {}
-	local rGlows: { Part } = {}
-	for i = 1, 2 do
-		table.insert(rTowers, newPart(`RocketTower{i}`, Enum.PartType.Block, Vector3.one, ROCKETPAD.MetalColor, Enum.Material.Metal, f))
-		table.insert(rLamps, newPart(`RocketLamp{i}`, Enum.PartType.Ball, Vector3.one * 2.4, ROCKETPAD.GlowColor, Enum.Material.Neon, f))
-	end
-	for i = 1, 5 do
-		table.insert(rStripes, newPart(`RocketStripe{i}`, Enum.PartType.Block, Vector3.one, if i % 2 == 0 then ROCKETPAD.DarkColor else ROCKETPAD.StripeColor, Enum.Material.SmoothPlastic, f))
-	end
-	for i = 1, ROCKETPAD.NozzleCount do
-		table.insert(rNozzles, newPart(`RocketNozzle{i}`, Enum.PartType.Cylinder, Vector3.one, ROCKETPAD.DarkColor, Enum.Material.Metal, f))
-	end
-	for i = 1, ROCKETPAD.GlowCount do
-		table.insert(rGlows, newPart(`RocketGlow{i}`, Enum.PartType.Block, Vector3.one, ROCKETPAD.GlowColor, Enum.Material.Neon, f))
-	end
-	rocketPad = {
-		plate = newPart("RocketPlate", Enum.PartType.Block, Vector3.one, ROCKETPAD.DarkColor, Enum.Material.DiamondPlate, f),
-		towers = rTowers,
-		lamps = rLamps,
-		beam = newPart("RocketBeam", Enum.PartType.Block, Vector3.one, ROCKETPAD.MetalColor, Enum.Material.Metal, f),
-		stripes = rStripes,
-		nozzles = rNozzles,
-		glows = rGlows,
-	}
+	-- ステージ5のロケット発射台：AI メッシュ（読み込みを待つので、できあがるまでは発射台なしでも動く）
+	task.spawn(function()
+		local function loadMesh(name: string, meshId: string, textureId: string): MeshPart?
+			local ok, mesh = pcall(function()
+				return AssetService:CreateMeshPartAsync(meshId)
+			end)
+			if not ok then
+				warn(`[LauncherController] mesh load failed {meshId}: {mesh}`)
+				return nil
+			end
+			mesh.Name = name
+			mesh.TextureID = textureId
+			mesh.Anchored = true
+			mesh.CanCollide = false
+			mesh.CanQuery = false
+			mesh.CanTouch = false
+			mesh.Transparency = 1
+			mesh.Parent = f
+			return mesh
+		end
+		local plate = loadMesh("RocketPlate", ROCKETPAD.PlateMesh.MeshId, ROCKETPAD.PlateMesh.TextureId)
+		local gate = loadMesh("RocketGate", ROCKETPAD.GateMesh.MeshId, ROCKETPAD.GateMesh.TextureId)
+		if plate and gate then
+			rocketPad = { plate = plate, gate = gate }
+		end
+	end)
 	ballista = {
 		plate = newPart("BallistaPlate", Enum.PartType.Block, Vector3.one, BALLISTA.DarkWoodColor, Enum.Material.Wood, f),
 		walls = bWalls,
@@ -558,24 +553,12 @@ local function placeBallista(c: BallistaParts, pose: Pose)
 	end
 end
 
-local function rocketPadPartList(c: RocketPadParts): { Part }
-	local list: { Part } = { c.plate, c.beam }
-	for _, group in { c.towers, c.lamps, c.stripes, c.nozzles, c.glows } do
-		for _, part in group do
-			table.insert(list, part)
-		end
-	end
-	return list
-end
-
--- ロケット発射台：金属の台に、玉の両脇の誘導塔（てっぺんに青い灯り）と、その上をつなぐ横梁（警告の縞）。
--- 玉の後ろに噴射口、台の縁に光る帯
+-- ロケット発射台：AI メッシュの金属の台に、玉の両脇の塔と上の横梁をもつゲートを、玉の少し前に立てる
 local function placeRocketPad(c: RocketPadParts, pose: Pose)
 	local dir = pose.dir
 	local launch = pose.launch
 	local floorY = Config.FloorTopY
 	local radius = ballRadius()
-	local right = dir:Cross(Vector3.yAxis).Unit
 	local towerOffset = radius + ROCKETPAD.TowerGap + ROCKETPAD.TowerWidth / 2
 	local length = ROCKETPAD.PadLength
 	local center = launch + dir * (length / 2 - ROCKETPAD.PadBehind)
@@ -584,42 +567,10 @@ local function placeRocketPad(c: RocketPadParts, pose: Pose)
 	local plateWidth = 2 * towerOffset + ROCKETPAD.TowerWidth * 3
 	c.plate.Size = Vector3.new(plateWidth, ROCKETPAD.PlateHeight, length)
 	c.plate.CFrame = frame * CFrame.new(0, ROCKETPAD.PlateHeight / 2, 0)
-	-- 塔：玉の少し前に立つ。高さは玉の中心の高さの倍率
 	local towerHeight = (launch.Y - floorY) * ROCKETPAD.TowerHeightScale
-	local towerZ = -(ROCKETPAD.BeamAhead)
-	for i = 1, 2 do
-		local side = if i == 1 then -1 else 1
-		c.towers[i].Size = Vector3.new(ROCKETPAD.TowerWidth, towerHeight, ROCKETPAD.TowerWidth)
-		c.towers[i].CFrame = CFrame.lookAt(Vector3.new(launch.X, floorY, launch.Z), Vector3.new(launch.X, floorY, launch.Z) + dir) * CFrame.new(side * towerOffset, towerHeight / 2, towerZ)
-		c.lamps[i].CFrame = CFrame.lookAt(Vector3.new(launch.X, floorY, launch.Z), Vector3.new(launch.X, floorY, launch.Z) + dir) * CFrame.new(side * towerOffset, towerHeight + 1, towerZ)
-	end
-	-- 横梁：塔の上でつなぐ。警告の縞を並べる
-	local beamFrame = CFrame.lookAt(Vector3.new(launch.X, floorY, launch.Z), Vector3.new(launch.X, floorY, launch.Z) + dir) * CFrame.new(0, towerHeight - ROCKETPAD.BeamThickness / 2, towerZ)
-	c.beam.Size = Vector3.new(2 * towerOffset + ROCKETPAD.TowerWidth, ROCKETPAD.BeamThickness, ROCKETPAD.TowerWidth)
-	c.beam.CFrame = beamFrame
-	local stripeCount = #c.stripes
-	local span = 2 * towerOffset - ROCKETPAD.TowerWidth
-	for i, stripe in c.stripes do
-		local w = span / stripeCount
-		stripe.Size = Vector3.new(w, ROCKETPAD.BeamThickness * 0.7, ROCKETPAD.TowerWidth + 0.2)
-		stripe.CFrame = beamFrame * CFrame.new(-span / 2 + (i - 0.5) * w, 0, 0)
-	end
-	-- 噴射口：玉の後ろの床に、円（軸は上）を並べる
-	for i, nozzle in c.nozzles do
-		local k = (i - (#c.nozzles + 1) / 2) * (ROCKETPAD.NozzleDiameter + 1)
-		local pos = launch - dir * (radius + ROCKETPAD.NozzleLength / 2) + right * k
-		nozzle.Size = Vector3.new(ROCKETPAD.NozzleLength, ROCKETPAD.NozzleDiameter, ROCKETPAD.NozzleDiameter)
-		local np = Vector3.new(pos.X, floorY + ROCKETPAD.PlateHeight + ROCKETPAD.NozzleDiameter / 2, pos.Z)
-		nozzle.CFrame = CFrame.lookAt(np, np + dir) * CFrame.Angles(0, math.rad(90), 0)
-	end
-	-- 台の縁の光る帯：左右の縁に並べる
-	for i, glow in c.glows do
-		local side = if i % 2 == 1 then -1 else 1
-		local row = math.ceil(i / 2)
-		local z = length / 2 - (row - 0.5) * (length / (#c.glows / 2))
-		glow.Size = Vector3.new(0.6, 0.4, length / (#c.glows / 2) * 0.6)
-		glow.CFrame = frame * CFrame.new(side * (plateWidth / 2 - 0.5), ROCKETPAD.PlateHeight + 0.2, z)
-	end
+	local gateFrame = CFrame.lookAt(Vector3.new(launch.X, floorY, launch.Z), Vector3.new(launch.X, floorY, launch.Z) + dir)
+	c.gate.Size = Vector3.new(2 * towerOffset + ROCKETPAD.TowerWidth * 2, towerHeight, ROCKETPAD.GateDepth)
+	c.gate.CFrame = gateFrame * CFrame.new(0, towerHeight / 2, -ROCKETPAD.BeamAhead)
 end
 
 local function placeModel(pose: Pose)
@@ -655,11 +606,10 @@ local function placeModel(pose: Pose)
 	local rp = rocketPad
 	if rp then
 		local useRocket = kind == "RocketPad"
+		rp.plate.Transparency = if useRocket then 0 else 1
+		rp.gate.Transparency = if useRocket then 0 else 1
 		if useRocket then
-			setVisible(rocketPadPartList(rp), true)
 			placeRocketPad(rp, pose)
-		else
-			setVisible(rocketPadPartList(rp), false)
 		end
 	end
 	setVisible(slingshotParts(), kind ~= "Cannon" and kind ~= "Catapult" and kind ~= "Ballista" and kind ~= "RocketPad")

@@ -2216,6 +2216,24 @@ local function newArenaDecor(name: string, size: Vector3, cframe: CFrame, color:
 	return part
 end
 
+-- アリーナの見た目だけの AI メッシュ（アンカー。当たり判定なし）。読み込みに失敗したら nil
+local function newArenaMesh(name: string, meshId: string, textureId: string, size: Vector3, cframe: CFrame, parent: Instance): MeshPart?
+	local mesh = loadMeshPart(meshId)
+	if not mesh then
+		return nil
+	end
+	mesh.Name = name
+	mesh.Size = size
+	mesh.CFrame = cframe
+	mesh.TextureID = textureId
+	mesh.Anchored = true
+	mesh.CanCollide = false
+	mesh.CanQuery = false
+	mesh.CanTouch = false
+	mesh.Parent = parent
+	return mesh
+end
+
 local function addStageWeld(a: BasePart, b: BasePart)
 	local weld = Instance.new("WeldConstraint")
 	weld.Part0 = a
@@ -2632,6 +2650,7 @@ end
 -- center・axis・inward は decorateTempleWall と同じ
 local function decoratePlanetWall(name: string, center: Vector3, axis: Vector3, length: number, inward: number, parent: Instance)
 	local T = Config.PlanetArena
+	local M = T.WallMesh
 	local wt = Config.WallThickness
 	local floorY = Config.FloorTopY
 	local normal = Vector3.new(-axis.Z, 0, axis.X)
@@ -2639,25 +2658,22 @@ local function decoratePlanetWall(name: string, center: Vector3, axis: Vector3, 
 	local function at(offset: Vector3): CFrame
 		return CFrame.new(center) * basis * CFrame.new(offset)
 	end
-	local face = inward * (wt / 2 + 0.2)
-	newArenaDecor(`{name}_Cap`, Vector3.new(length, T.CapHeight, wt + T.CapOverhang * 2), at(Vector3.new(0, floorY + Config.WallHeight + T.CapHeight / 2, 0)), T.CapColor, Enum.Material.Metal, parent)
-	for layer = 1, 2 do
-		local y = floorY + 9 + (layer - 1) * 12
-		newArenaDecor(`{name}_Panel{layer}`, Vector3.new(length, T.PanelBandHeight, 0.4), at(Vector3.new(0, y, face)), T.PanelColor, Enum.Material.DiamondPlate, parent)
-		newArenaDecor(`{name}_Strip{layer}`, Vector3.new(length, 0.7, 0.3), at(Vector3.new(0, y + T.PanelBandHeight / 2 + 0.6, face + inward * 0.2)), T.StripColor, Enum.Material.Neon, parent)
-	end
-	local lamps = math.max(1, math.floor(length / T.LampSpacing))
-	for i = 0, lamps - 1 do
-		local x = -length / 2 + (i + 0.5) * (length / lamps)
-		local y = floorY + 25
-		newArenaDecor(`{name}_LampArm`, Vector3.new(0.9, 0.9, 2.6), at(Vector3.new(x, y, inward * (wt / 2 + 1.3))), T.CapColor, Enum.Material.Metal, parent)
-		local lamp = newArenaDecor(`{name}_Lamp`, Vector3.new(2.2, 2.2, 2.2), at(Vector3.new(x, y + 0.6, inward * (wt / 2 + 2.6))), T.LampColor, Enum.Material.Neon, parent)
-		lamp.Shape = Enum.PartType.Ball
-		local light = Instance.new("PointLight")
-		light.Color = T.LampColor
-		light.Range = T.LampLightRange
-		light.Brightness = T.LampLightBrightness
-		light.Parent = lamp
+	-- AI メッシュの壁パネルを、壁の内側の面に隙間なく並べる（正面を内側へ向ける）
+	local naturalWidth = M.Native.X * (M.Height / M.Native.Y)
+	local count = math.max(1, math.round(length / naturalWidth))
+	local width = length / count
+	local face = inward * (wt / 2 + M.Thickness / 2)
+	local facing = if inward > 0 then CFrame.Angles(0, math.pi, 0) else CFrame.identity
+	for i = 0, count - 1 do
+		local x = -length / 2 + (i + 0.5) * width
+		local panel = newArenaMesh(`{name}_Panel{i}`, M.MeshId, M.TextureId, Vector3.new(width, M.Height, M.Thickness), at(Vector3.new(x, floorY + M.Height / 2, face)) * facing, parent)
+		if panel and i % math.max(1, math.round(T.LampSpacing / width)) == 0 then
+			local light = Instance.new("PointLight")
+			light.Color = T.LampColor
+			light.Range = T.LampLightRange
+			light.Brightness = T.LampLightBrightness
+			light.Parent = panel
+		end
 	end
 end
 
@@ -3293,7 +3309,7 @@ local function buildMuseumBridge(decor: SceneryDecor, centerZ: number, waterY: n
 end
 
 -- 第3弾 Phase C：惑星の遠景（赤い岩山・クレーター・遠くの基地のドーム・空の巨大な惑星）。見た目だけ
-local function buildPlanetFarScenery(decor: SceneryDecor, centerZ: number, waterY: number, rng: Random)
+local function buildPlanetFarScenery(decor: SceneryDecor, parent: Instance, centerZ: number, waterY: number, rng: Random)
 	local PS = Config.PlanetScenery
 	local farthest = 0
 	for _, h in PS.Hills do
@@ -3312,17 +3328,16 @@ local function buildPlanetFarScenery(decor: SceneryDecor, centerZ: number, water
 	end
 	-- 遠くの基地：ガラスのドームと、足元の金属の台
 	for di, d in PS.Domes do
-		local base = decor(`FarDomeBase{di}`, Vector3.new(0.8, d.size * 1.1, d.size * 1.1), CFrame.new(d.center.X, waterY + 0.6, centerZ + d.center.Y) * CFrame.Angles(0, 0, math.rad(90)), Config.PlanetArena.WallColor, Enum.Material.Metal, false)
-		base.Shape = Enum.PartType.Cylinder
-		base.Size = Vector3.new(0.8, d.size * 1.1, d.size * 1.1)
-		local dome = decor(`FarDome{di}`, Vector3.one * d.size, CFrame.new(d.center.X, waterY, centerZ + d.center.Y), PS.DomeColor, Enum.Material.Glass, false)
-		dome.Shape = Enum.PartType.Ball
-		dome.Transparency = 0.45
-		local light = Instance.new("PointLight")
-		light.Color = Config.PlanetArena.StripColor
-		light.Range = d.size
-		light.Brightness = 0.8
-		light.Parent = dome
+		local DM = PS.DomeMesh
+		local height = d.size * 0.6
+		local dome = newArenaMesh(`FarDome{di}`, DM.MeshId, DM.TextureId, Vector3.new(d.size, height, d.size), CFrame.new(d.center.X, waterY + height / 2, centerZ + d.center.Y), parent)
+		if dome then
+			local light = Instance.new("PointLight")
+			light.Color = Config.PlanetArena.StripColor
+			light.Range = d.size
+			light.Brightness = 0.8
+			light.Parent = dome
+		end
 	end
 end
 
@@ -3465,7 +3480,7 @@ local function buildScenery(theme: Theme): Model
 		return finishScenery(scenery, theme)
 	end
 	if planet then
-		buildPlanetFarScenery(decor, centerZ, waterY, rng)
+		buildPlanetFarScenery(decor, scenery, centerZ, waterY, rng)
 		return finishScenery(scenery, theme)
 	end
 

@@ -347,6 +347,8 @@ local Config = {
 		PanelBandHeight = 7,
 		StripColor = Color3.fromRGB(60, 220, 255), -- 光る帯
 		LampColor = Color3.fromRGB(255, 120, 60), -- 警告灯
+		-- 壁の見た目：AI メッシュの壁パネル（光る帯と警告灯つき）。元の寸法 native を高さ Height に合わせた幅で、壁の長さに並べる
+		WallMesh = { MeshId = "rbxassetid://115486635970433", TextureId = "rbxassetid://77750732349504", Native = Vector3.new(7.55, 8.29, 3), Height = 26, Thickness = 3 },
 		LampSpacing = 44,
 		LampLightRange = 26,
 		LampLightBrightness = 0.9,
@@ -382,6 +384,7 @@ local Config = {
 			{ center = Vector2.new(260, -520), size = 70 },
 		},
 		DomeColor = Color3.fromRGB(150, 200, 230),
+		DomeMesh = { MeshId = "rbxassetid://112326791102482", TextureId = "rbxassetid://109282898232700", Native = Vector3.new(22.45, 16, 22.48) }, -- 遠くの基地（AI メッシュ）
 		Craters = {
 			{ center = Vector2.new(-330, -330), radius = 90 },
 			{ center = Vector2.new(400, -400), radius = 110 },
@@ -635,6 +638,12 @@ local Config = {
 		Stage4_Temple = { AimHeight = 38, AimBack = 64, AimLookZ = -160, AimLookY = 14 },
 		Stage5_Planet = { AimHeight = 58, AimBack = 80, AimLookZ = -240, AimLookY = 24 },
 	},
+	-- ステージごとの弾追従・パノラマの上書き（ない項目は Camera の値）。ステージ5：広くて大きいので、高く引いて弾と奥の星が見えるようにする
+	StageFollowCamera = {
+		Stage5_Planet = { FollowHeight = 40, FollowBack = 72, FollowLookAhead = 70, FollowLookUp = 8, PanoramaHeight = 54, PanoramaBack = 90, PanoramaLookUp = 22,
+			-- 最後の星に近づいたら、カメラは寄らず、星 2 つ全体を引きで見せる固定の視点にする（どこが爆発しているか分かるように）
+			FinaleZ = -285, FinaleHeight = 100, FinaleBack = 190, FinaleLookZ = -375, FinaleLookY = 48 },
+	},
 	Camera = {
 		-- フィールド（発射台をセットする前）：キャラクターの後ろ上空。街が画面の上側、キャラクターが下側に映る
 		FieldHeight = 24, -- 床面からの高さ
@@ -771,7 +780,7 @@ local Config = {
 			PixelsPerStud = 40,
 			TopCount = 10, -- 上位 10 位まで
 			RefreshInterval = 60, -- 秒（だれかのスコアが入ったときは、その場で読み直す）
-			ShowNames = false, -- ユーザー名の列（作ってあるが、今は出さない。true で出す）
+			ShowNames = true, -- ユーザー名の列（自分の行は「★自分」付き）
 			KeyDistance = 45, -- 板の中心からこの距離以内なら、G／T キーでステージ・期間を切り替えられる（キーは板のタブに出す）
 			KeyBadgeSize = 72, -- 画素（板の上のキーの札。52 では小さかった）
 			BoardColor = Color3.fromRGB(25, 30, 45),
@@ -874,6 +883,10 @@ local Config = {
 			StripeColor = Color3.fromRGB(255, 190, 40), -- 警告の縞
 			GlowColor = Color3.fromRGB(60, 220, 255),
 			PadLength = 34,
+			-- 見た目はすべて AI メッシュ（金属の台・両脇の塔と横梁のゲート）
+			PlateMesh = { MeshId = "rbxassetid://129516245243174", TextureId = "rbxassetid://139488263966723" },
+			GateMesh = { MeshId = "rbxassetid://86606431389236", TextureId = "rbxassetid://127148472521393" },
+			GateDepth = 6,
 			PadBehind = 14, -- 玉の中心より後ろの長さ
 			PlateHeight = 1.1,
 			TowerWidth = 2.6,
@@ -1448,7 +1461,7 @@ local Config = {
 			ButtonTransparency = 0.1,
 			CardSize = Vector2.new(150, 190),
 			CardGap = 14,
-			CardColor = Color3.fromRGB(244, 228, 192),
+			CardColor = Color3.fromRGB(255, 255, 255), -- 白：どの絵文字（茶色のラクダ・赤い塔など）もはっきり見える
 			SelectedColor = Color3.fromRGB(240, 130, 20), -- 選択中のステージの縁取り
 			LockedTransparency = 0.5,
 			OverlayTransparency = 0.45, -- パネルの後ろの暗い幕

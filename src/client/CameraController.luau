@@ -185,18 +185,35 @@ local function fieldCFrame(): CFrame
 end
 
 -- 弾の斜め後ろ上空（後ろ＝+Z。反射で左右が入れ替わっても画面の向きが回らないよう、奥行き方向を固定する）
+local function stageFollowOverride(): { [string]: number }?
+	local stageId = Players.LocalPlayer:GetAttribute("StageId")
+	if typeof(stageId) == "string" then
+		return (Config.StageFollowCamera :: { [string]: { [string]: number } })[stageId]
+	end
+	return nil
+end
+
 local function followCFrame(target: Vector3): CFrame
 	local c = Config.Camera
-	local eye = Vector3.new(target.X, Config.FloorTopY + c.FollowHeight, target.Z + c.FollowBack)
-	local lookAt = target + Vector3.new(0, c.FollowLookUp, -c.FollowLookAhead)
+	local o = stageFollowOverride()
+	local height = if o and o.FollowHeight then o.FollowHeight else c.FollowHeight
+	local back = if o and o.FollowBack then o.FollowBack else c.FollowBack
+	local ahead = if o and o.FollowLookAhead then o.FollowLookAhead else c.FollowLookAhead
+	local lookUp = if o and o.FollowLookUp then o.FollowLookUp else c.FollowLookUp
+	local eye = Vector3.new(target.X, Config.FloorTopY + height, target.Z + back)
+	local lookAt = target + Vector3.new(0, lookUp, -ahead)
 	return CFrame.lookAt(eye, lookAt)
 end
 
 local function panoramaCFrame(target: Vector3): CFrame
 	local c = Config.Camera
-	local eye = Vector3.new(target.X * c.PanoramaFollowX, Config.FloorTopY + c.PanoramaHeight, target.Z + c.PanoramaBack)
+	local o = stageFollowOverride()
+	local height = if o and o.PanoramaHeight then o.PanoramaHeight else c.PanoramaHeight
+	local back = if o and o.PanoramaBack then o.PanoramaBack else c.PanoramaBack
+	local lookUp = if o and o.PanoramaLookUp then o.PanoramaLookUp else c.PanoramaLookUp
+	local eye = Vector3.new(target.X * c.PanoramaFollowX, Config.FloorTopY + height, target.Z + back)
 	-- 低い位置から、床より上（ビルの中ほど）を見る：高いビル群を見上げる構図
-	local lookAt = target:Lerp(townCenter(), c.PanoramaLookAtTown) + Vector3.new(0, c.PanoramaLookUp, 0)
+	local lookAt = target:Lerp(townCenter(), c.PanoramaLookAtTown) + Vector3.new(0, lookUp, 0)
 	return CFrame.lookAt(eye, lookAt)
 end
 
@@ -242,7 +259,12 @@ local function onRender(dt: number)
 		elseif seenBullet then
 			mode = "Overview" -- 弾が消えた：街全体を見せる
 		end
-		if mode == "Follow" then
+		local finale = stageFollowOverride()
+		if finale and finale.FinaleZ and focus.Z < finale.FinaleZ and mode ~= "Overview" then
+			-- 最後の見せ場（惑星）：弾に寄らず、中央から全体を引きで見せる（どこが爆発しているか分かるように）
+			local eye = Vector3.new(0, Config.FloorTopY + finale.FinaleHeight, finale.FinaleLookZ + finale.FinaleBack)
+			target = CFrame.lookAt(eye, Vector3.new(0, Config.FloorTopY + finale.FinaleLookY, finale.FinaleLookZ))
+		elseif mode == "Follow" then
 			target = followCFrame(focus)
 		elseif mode == "Panorama" then
 			target = panoramaCFrame(focus)

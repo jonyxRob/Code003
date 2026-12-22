@@ -32,6 +32,7 @@ local currentState: Types.SessionState = "Idle"
 local callbacks: Callbacks? = nil
 
 local stageButton: TextButton? = nil
+local shotsInPlay = 0
 local catalogButton: TextButton? = nil
 local scoutButton: TextButton? = nil
 local scouting = false -- 位置確認カメラが動いているか（ボタンの色）
@@ -250,9 +251,8 @@ local function rebuildStageCards()
 		addCorner(card, UDim.new(0, 14))
 		local stroke = Instance.new("UIStroke")
 		stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-		stroke.Color = S.SelectedColor
-		stroke.Thickness = if selected then 4 else 0
-		stroke.Enabled = selected
+		stroke.Color = if selected then S.SelectedColor else Color3.fromRGB(70, 62, 52) -- 選択中はオレンジ、ほかは細い黒茶の枠線
+		stroke.Thickness = if selected then 4 else 2
 		stroke.Parent = card
 
 		local icon = newLabel("Icon", stage.Icon, WINDOW.Text, card)
@@ -468,7 +468,11 @@ local function refresh()
 	local show = p ~= nil and (currentState == "Aiming" or currentState == "Idle" or currentState == "Finished")
 	local sb = stageButton
 	if sb then
-		sb.Visible = show
+		local locked = currentState == "Aiming" and shotsInPlay >= 1 -- プレイ途中は切り替え不可
+		sb.Visible = show and not locked
+		if locked then
+			closeStagePanel()
+		end
 		sb.Text = if p then stageIcon(p.stageId) else "?"
 	end
 	local cb = catalogButton
@@ -725,6 +729,14 @@ end
 function StageUI.setScouting(active: boolean)
 	scouting = active
 	refresh()
+end
+
+-- 今のプレイで撃った数（1発でも撃ったら、プレイを終えるまでステージ切り替え不可）
+function StageUI.setShotsFired(n: number)
+	if shotsInPlay ~= n then
+		shotsInPlay = n
+		refresh()
+	end
 end
 
 function StageUI.setState(state: Types.SessionState)

@@ -1192,6 +1192,7 @@ function UIController.setState(state: Types.SessionState)
 	if state ~= "Aiming" then
 		hideEndConfirm()
 	end
+	StageUI.setShotsFired(shotsFired)
 	StageUI.setState(state)
 	refresh()
 end
@@ -1223,6 +1224,7 @@ function UIController.showShotResult(result: Types.ShotResult)
 	end
 	local b = result.breakdown
 	shotsFired = math.max(shotsFired, num(result.shotIndex)) -- サーバーの値に合わせる
+	StageUI.setShotsFired(shotsFired)
 	clearRows(panel)
 
 	local total = num(b.total)

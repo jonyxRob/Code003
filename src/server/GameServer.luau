@@ -488,6 +488,10 @@ local function onSelectStage(player: Player, stageId: unknown)
 		reject(player, "SelectStage", `invalid state {session.state}`)
 		return
 	end
+	if session.state == "Aiming" and session.shotsFired >= 1 then
+		reject(player, "SelectStage", "play in progress") -- 1発でも撃ったら、プレイを終えるまで切り替え不可
+		return
+	end
 	if stageId == pa.ctx.stageId then
 		reject(player, "SelectStage", "already selected")
 		return
